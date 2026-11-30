@@ -95,6 +95,9 @@ app.listen(PORT, () => {
   console.log(`✅ Goojob running on port ${PORT}`);
   // Warm the index-size cache so the first search doesn't wait on a count.
   getJobCount().catch(() => {});
+  // Warm the SEO index off the request path. A cold index is a long wait
+  // before the first byte of a landing page.
+  getSeoIndex().catch(() => {});
   if (process.env.CRAWL_ON_BOOT !== "false") {
     noteBootCrawl();
     setTimeout(() => {
