@@ -6,8 +6,10 @@ const cron = require("node-cron");
 const jobsRouter = require("./routes/jobs");
 const crawlerRouter = require("./crawlers/crawler-route");
 const adminRouter = require("./routes/admin");
+const seoRouter = require("./routes/seo");
 const { runQuickCrawl, runFullCrawl, noteBootCrawl } = require("./crawlers/index");
-const { getJobCount } = require("./services/db");
+const { getJobCount, getSeoIndex } = require("./services/db");
+const { publishNewJobs } = require("./services/indexing");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -62,6 +64,8 @@ app.use("/api/crawler", rateLimit({
 app.use("/api/jobs", jobsRouter);
 app.use("/api/crawler", crawlerRouter);
 app.use("/api/admin", adminRouter);
+// Crawlable HTML pages + sitemaps, proxied from www.goojob.io by Vercel.
+app.use(seoRouter);
 app.get("/", (req, res) => res.json({ status: "Goojob API 🚀" }));
 app.get("/health", (req, res) => res.json({ ok: true, uptime: process.uptime() }));
 
@@ -76,6 +80,14 @@ cron.schedule("0 */6 * * *", () => {
 cron.schedule("0 2 * * *", () => {
   console.log("[CRON] Full crawl starting...");
   runFullCrawl().catch((err) => console.error("[CRON] full", err.message));
+});
+
+// Announce new job pages to Google (only if the Indexing API is configured).
+cron.schedule("30 */6 * * *", () => {
+  getSeoIndex()
+    .then((index) => publishNewJobs(index))
+    .then((result) => console.log("[CRON] indexing", JSON.stringify(result)))
+    .catch((err) => console.error("[CRON] indexing", err.message));
 });
 
 // ─── Start ────────────────────────────────────────────────────

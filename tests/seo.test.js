@@ -1,0 +1,198 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("crypto");
+const path = require("path");
+const express = require("express");
+const seo = require("../services/seo");
+const { pickJobs, signJwt } = require("../services/indexing");
+
+const NOW = Date.now();
+const ID = "3f2b8c1a-1111-4a2b-9c3d-123456789abc";
+
+function job(partial = {}) {
+  return {
+    id: ID,
+    title: "Senior Backend Engineer",
+    company: "Stripe",
+    location: "London, United Kingdom",
+    remote: false,
+    type: "Full-time",
+    description: "Build payment APIs used by millions.",
+    apply_url: "https://boards.greenhouse.io/stripe/jobs/123",
+    posted_at: new Date(NOW - 2 * 86400000).toISOString(),
+    ...partial,
+  };
+}
+
+function ldBlocks(html) {
+  return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+}
+
+test("job URLs are readable, stable and round-trip to the id", () => {
+  assert.equal(seo.slugify("Café & Bar — Ünïcode!"), "cafe-and-bar-unicode");
+  const p = seo.jobPath(job());
+  assert.equal(p, `/jobs/senior-backend-engineer-stripe-${ID}`);
+  assert.equal(seo.jobIdFromSlug(p.slice(6)), ID);
+  assert.equal(seo.jobIdFromSlug("engineering"), null);
+  assert.equal(seo.jobPath(job({ title: "!!!", company: "" })), `/jobs/${ID}`);
+});
+
+test("job page has one h1, canonical, direct Apply link and valid JobPosting", () => {
+  const html = seo.renderJobPage(job());
+  assert.equal(html.match(/<h1\b/g).length, 1);
+  assert.ok(html.includes(`<link rel="canonical" href="https://www.goojob.io/jobs/senior-backend-engineer-stripe-${ID}" />`));
+  assert.ok(html.includes('href="https://boards.greenhouse.io/stripe/jobs/123"'));
+  assert.ok(!html.includes('name="robots"'));
+  const [posting, crumbs] = ldBlocks(html);
+  assert.equal(posting["@type"], "JobPosting");
+  assert.equal(posting.title, "Senior Backend Engineer");
+  assert.equal(posting.hiringOrganization.name, "Stripe");
+  assert.equal(posting.employmentType, "FULL_TIME");
+  assert.equal(posting.jobLocation.address.addressLocality, "London");
+  assert.equal(posting.jobLocation.address.addressCountry, "United Kingdom");
+  assert.ok(posting.datePosted && posting.validThrough > posting.datePosted);
+  assert.equal(posting.directApply, undefined, "Apply happens on the employer site, so directApply must not be claimed");
+  assert.equal(crumbs["@type"], "BreadcrumbList");
+});
+
+test("remote jobs get TELECOMMUTE and an applicant location", () => {
+  const posting = seo.jobPostingSchema(job({ remote: true, location: "Remote" }));
+  assert.equal(posting.jobLocationType, "TELECOMMUTE");
+  assert.equal(posting.applicantLocationRequirements.name, "Worldwide");
+  assert.equal(posting.jobLocation, undefined);
+  const uk = seo.jobPostingSchema(job({ remote: true, location: "Remote, United Kingdom" }));
+  assert.equal(uk.applicantLocationRequirements.name, "United Kingdom");
+});
+
+test("hostile job text cannot break out of HTML or JSON-LD", () => {
+  const html = seo.renderJobPage(
+    job({
+      title: `<img src=x onerror=alert(1)>`,
+      company: `"><script>alert(1)</script>`,
+      description: `</script><script>alert(2)</script>`,
+      apply_url: "javascript:alert(3)",
+    })
+  );
+  assert.ok(!html.includes("<img src=x"));
+  assert.ok(!html.includes("<script>alert"));
+  assert.ok(!html.includes("javascript:alert"));
+  for (const block of ldBlocks(html)) assert.ok(block["@type"]);
+});
+
+test("landing pages rank the in-memory index with the search matcher", () => {
+  const index = [
+    job({ id: "a", title: "Software Engineer" }),
+    job({ id: "b", title: "Account Executive", company: "Acme" }),
+    job({ id: "c", title: "Product Designer", remote: true, location: "Remote" }),
+    job({ id: "d", title: "Nurse", company: "Korle Bu", location: "Accra, Ghana" }),
+  ];
+  assert.deepEqual(seo.selectJobs(index, { q: "engineer" }).jobs.map((j) => j.id), ["a"]);
+  assert.deepEqual(seo.selectJobs(index, { remote: true }).jobs.map((j) => j.id), ["c"]);
+  assert.deepEqual(seo.selectJobs(index, { location: "Accra" }).jobs.map((j) => j.id), ["d"]);
+  assert.equal(seo.placeCounts(index).get("accra"), 1);
+  assert.equal(seo.placeCounts(index).get("ghana"), 1);
+});
+
+test("empty landing page is noindex; full one is indexable with ItemList", () => {
+  const empty = seo.renderListingPage({ path: "/jobs/in/accra", h1: "Jobs in Accra", title: "t", intro: "i", jobs: [], total: 0 });
+  assert.ok(empty.includes('content="noindex, follow"'));
+  const full = seo.renderListingPage({ path: "/remote-jobs", h1: "Remote jobs", title: "t", intro: "i", jobs: [job()], total: 1 });
+  assert.ok(!full.includes("noindex"));
+  assert.ok(full.includes(`href="${seo.jobPath(job())}"`), "cards link to the Goojob job page");
+  assert.equal(ldBlocks(full)[0]["@type"], "ItemList");
+});
+
+test("sitemaps list job, landing, company and static pages; no search URL", () => {
+  const index = [job(), job({ id: "4a2b8c1a-1111-4a2b-9c3d-123456789abc", title: "Nurse", company: "Korle Bu", location: "Accra, Ghana" })];
+  const root = seo.sitemapIndex(index);
+  for (const name of ["pages", "landing", "companies", "jobs-1"]) {
+    assert.ok(root.includes(`https://www.goojob.io/sitemaps/${name}.xml`));
+  }
+  assert.ok(!seo.sitemapFile("pages", index).includes("/search"));
+  const jobs = seo.sitemapFile("jobs-1", index);
+  assert.ok(jobs.includes(`https://www.goojob.io${seo.jobPath(index[0])}`));
+  assert.ok(seo.sitemapFile("landing", index).includes("/jobs/in/accra"));
+  assert.ok(seo.sitemapFile("landing", index).includes("/jobs/engineering"));
+  assert.ok(!seo.sitemapFile("landing", index).includes("/jobs/in/berlin"));
+  assert.ok(seo.sitemapFile("companies", index).includes("/companies/korle-bu"));
+  assert.equal(seo.sitemapFile("jobs-2", index), null);
+  assert.equal(seo.sitemapFile("nope", index), null);
+});
+
+test("indexing API: picks only unsent jobs within quota and signs a JWT", () => {
+  const index = [{ id: "1" }, { id: "2" }, { id: "3" }];
+  assert.deepEqual(pickJobs(index, { limit: 2, alreadySent: new Set(["1"]), usedToday: 0 }).map((j) => j.id), ["2", "3"]);
+  assert.deepEqual(pickJobs(index, { limit: 2, alreadySent: new Set(), usedToday: 2 }), []);
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" });
+  const jwt = signJwt({ email: "svc@x.iam.gserviceaccount.com", key: pem });
+  const [h, c, s] = jwt.split(".");
+  const ok = crypto.createVerify("RSA-SHA256").update(`${h}.${c}`).verify(publicKey, Buffer.from(s, "base64url"));
+  assert.ok(ok);
+  assert.equal(JSON.parse(Buffer.from(c, "base64url")).scope, "https://www.googleapis.com/auth/indexing");
+});
+
+// ─── Routes, with the database stubbed ────────────────────────
+async function withApp(dbStub, fn) {
+  const dbPath = path.resolve(__dirname, "../services/db.js");
+  const routePath = path.resolve(__dirname, "../routes/seo.js");
+  const saved = require.cache[dbPath];
+  require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: dbStub };
+  delete require.cache[routePath];
+  const app = express();
+  app.use(require(routePath));
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await fn(base);
+  } finally {
+    server.close();
+    delete require.cache[routePath];
+    if (saved) require.cache[dbPath] = saved;
+    else delete require.cache[dbPath];
+  }
+}
+
+test("routes: 200 job page, 301 to canonical slug, 410 for removed or stale jobs", async () => {
+  const fresh = job();
+  const stale = job({ id: "5a2b8c1a-1111-4a2b-9c3d-123456789abc", posted_at: new Date(NOW - 90 * 86400000).toISOString() });
+  await withApp(
+    {
+      getJobById: async (id) => (id === fresh.id ? fresh : id === stale.id ? stale : null),
+      getSeoIndex: async () => [fresh],
+    },
+    async (base) => {
+      let res = await fetch(`${base}${seo.jobPath(fresh)}`);
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get("cache-control"), /s-maxage/);
+      assert.ok((await res.text()).includes("JobPosting"));
+
+      res = await fetch(`${base}/jobs/old-title-${fresh.id}`, { redirect: "manual" });
+      assert.equal(res.status, 301);
+      assert.equal(res.headers.get("location"), seo.jobPath(fresh));
+
+      res = await fetch(`${base}/jobs/x-${stale.id}`);
+      assert.equal(res.status, 410);
+      assert.equal(res.headers.get("x-robots-tag"), "noindex, follow");
+
+      res = await fetch(`${base}/jobs/x-6a2b8c1a-1111-4a2b-9c3d-123456789abc`);
+      assert.equal(res.status, 410);
+
+      res = await fetch(`${base}/jobs/not-a-thing`);
+      assert.equal(res.status, 404);
+
+      for (const p of ["/jobs/engineering", "/remote-jobs", "/jobs/in/london", "/companies/stripe"]) {
+        res = await fetch(`${base}${p}`);
+        assert.equal(res.status, 200, p);
+      }
+      res = await fetch(`${base}/companies/nobody`);
+      assert.equal(res.status, 404);
+
+      res = await fetch(`${base}/sitemap.xml`);
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get("content-type"), /xml/);
+      res = await fetch(`${base}/sitemaps/jobs-1.xml`);
+      assert.ok((await res.text()).includes(seo.jobPath(fresh)));
+    }
+  );
+});

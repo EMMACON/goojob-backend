@@ -243,6 +243,58 @@ async function getRecentJobs(limit = 40) {
   return { jobs: all.slice(0, safeLimit), total: all.length };
 }
 
+// ─── SEO index: every fresh job, light columns only ──────────
+// Feeds the sitemaps, landing pages and company pages from memory so
+// crawlers hitting thousands of pages don't hit Supabase each time.
+const seoIndexCache = { at: 0, value: null, pending: null };
+const SEO_INDEX_TTL = 30 * 60 * 1000;
+const SEO_INDEX_MAX = 60000;
+
+async function loadSeoIndex() {
+  const since = new Date(Date.now() - MAX_JOB_AGE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const rows = [];
+  for (let offset = 0; offset < SEO_INDEX_MAX; offset += 1000) {
+    const params = new URLSearchParams();
+    params.set("select", "id,title,company,location,remote,type,apply_url,posted_at");
+    params.set("posted_at", `gte.${since}`);
+    params.set("order", "posted_at.desc,id.asc");
+    params.set("limit", "1000");
+    params.set("offset", String(offset));
+    const res = await axios.get(`${REST}/jobs?${params}`, { headers, timeout: 20000 });
+    const data = Array.isArray(res.data) ? res.data : [];
+    rows.push(...data);
+    if (data.length < 1000) break;
+  }
+  return rows
+    .filter((job) => job.id && job.title && isUserFacingUrl(job.apply_url) && isFresh(job))
+    .map((job) => normalizeJob(job));
+}
+
+async function getSeoIndex() {
+  if (seoIndexCache.value && Date.now() - seoIndexCache.at < SEO_INDEX_TTL) {
+    return seoIndexCache.value;
+  }
+  if (!seoIndexCache.pending) {
+    seoIndexCache.pending = loadSeoIndex()
+      .then((rows) => {
+        seoIndexCache.value = rows;
+        seoIndexCache.at = Date.now();
+        return rows;
+      })
+      .catch((err) => {
+        console.error("[seo] index refresh failed:", err.message);
+        if (seoIndexCache.value) return seoIndexCache.value;
+        throw err;
+      })
+      .finally(() => {
+        seoIndexCache.pending = null;
+      });
+  }
+  // Serve the stale copy while a refresh runs, if there is one.
+  if (seoIndexCache.value) return seoIndexCache.value;
+  return seoIndexCache.pending;
+}
+
 async function listJobsByPrefix(prefix) {
   if (!/^[a-z0-9_-]+$/i.test(prefix || "")) throw new Error("bad prefix");
   const rows = [];
@@ -310,6 +362,7 @@ module.exports = {
   getFeaturedJobs,
   getRecentJobs,
   getJobCount,
+  getSeoIndex,
   logClick,
   listJobsByPrefix,
   getPostedAtMap,
