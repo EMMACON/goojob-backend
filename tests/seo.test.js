@@ -41,6 +41,8 @@ test("job page has one h1, canonical, direct Apply link and valid JobPosting", (
   const html = seo.renderJobPage(job());
   assert.equal(html.match(/<h1\b/g).length, 1);
   assert.ok(html.includes(`<link rel="canonical" href="https://www.goojob.io/jobs/senior-backend-engineer-stripe-${ID}" />`));
+  assert.ok(html.includes('<meta name="google-site-verification" content="BKYqMyh3-O3IZlsIpA8CF4z8tSMgYmYdBW2cPzC1q80" />'));
+  assert.ok(html.includes("AW-18593450469"));
   assert.ok(html.includes('href="https://boards.greenhouse.io/stripe/jobs/123"'));
   assert.ok(!html.includes('name="robots"'));
   const [posting, crumbs] = ldBlocks(html);
