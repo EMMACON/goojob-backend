@@ -93,6 +93,34 @@ test("landing pages rank the in-memory index with the search matcher", () => {
   assert.equal(seo.placeCounts(index).get("ghana"), 1);
 });
 
+test("place counts agree with matchesPlace and finish on a large index", () => {
+  const { matchesPlace } = require("../services/places");
+  const locations = [
+    "Accra, Ghana",
+    "Accra",
+    "Lagos, Nigeria",
+    "Remote, Worldwide",
+    "London, United Kingdom",
+    "Austin, TX, US",
+    "New York, NY",
+    "Paris, France",
+    "Berlin, Germany",
+    "Dubai",
+    "",
+  ];
+  const index = locations.map((location, i) => ({ id: String(i), location }));
+  const counts = seo.placeCounts(index);
+  for (const [slug, place] of Object.entries(seo.PLACES)) {
+    const expected = index.filter((job) => matchesPlace(job.location, place.name)).length;
+    assert.equal(counts.get(slug), expected, `${slug} (${place.name})`);
+  }
+  const big = Array.from({ length: 20000 }, (_, i) => ({ location: locations[i % locations.length] }));
+  const start = Date.now();
+  seo.placeCounts(big);
+  seo.placeCounts(big);
+  assert.ok(Date.now() - start < 1000);
+});
+
 test("empty landing page is noindex; full one is indexable with ItemList", () => {
   const empty = seo.renderListingPage({ path: "/jobs/in/accra", h1: "Jobs in Accra", title: "t", intro: "i", jobs: [], total: 0 });
   assert.ok(empty.includes('content="noindex, follow"'));

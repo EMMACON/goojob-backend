@@ -6,7 +6,7 @@
 //
 // Everything in this file is pure (no network) so it can be tested.
 // ─────────────────────────────────────────────────────────────
-const { lookupPlace, matchesPlace } = require("./places");
+const { lookupPlace, fold, citiesInCountry } = require("./places");
 const { MAX_JOB_AGE_DAYS, rankJobs, parseSearchQuery, isFresh } = require("./search");
 
 const SITE_ORIGIN = (process.env.SITE_ORIGIN || "https://www.goojob.io").replace(/\/+$/, "");
@@ -572,13 +572,67 @@ function selectJobs(index, { q = "", remote, location = "" }) {
   return rankJobs(index, parsed);
 }
 
-function placeCounts(index) {
-  const counts = new Map();
-  for (const [slug, place] of Object.entries(PLACES)) {
-    let n = 0;
-    for (const job of index) if (matchesPlace(job.location, place.name)) n += 1;
-    counts.set(slug, n);
+// Same answers as matchesPlace, without rebuilding city lists and regular
+// expressions for every job. That scan was about 13s per page, so a phone
+// sat on the browser loading bar until the request died.
+const PLACE_MATCH = new Map();
+for (const [slug, place] of Object.entries(PLACES)) {
+  const looked = lookupPlace(place.name);
+  const phrases = new Set();
+  const codes = new Set();
+  const addPhrase = (value) => {
+    const folded = fold(value);
+    if (folded.length > 3) phrases.add(folded);
+  };
+  if (looked?.kind === "country") {
+    addPhrase(looked.name);
+    for (const city of citiesInCountry(looked.name)) {
+      const folded = fold(city);
+      // matchesPlace uses a substring for names of 6+ characters and a
+      // whole word for shorter ones (so "Accra" counts for Ghana).
+      if (folded.length >= 6) phrases.add(folded);
+      else for (const token of folded.split(/[^a-z0-9]+/)) if (token) codes.add(token);
+    }
+    phrases.add("worldwide");
+    phrases.add("anywhere");
+    if (looked.code) codes.add(looked.code);
+  } else {
+    addPhrase(place.name);
   }
+  PLACE_MATCH.set(slug, { phrases: [...phrases], codes });
+}
+
+const placeCountCache = new WeakMap();
+
+function placeCounts(index) {
+  const cached = placeCountCache.get(index);
+  if (cached) return cached;
+  const counts = new Map();
+  for (const slug of PLACE_MATCH.keys()) counts.set(slug, 0);
+  for (const job of index) {
+    const loc = fold(job.location);
+    if (!loc) continue;
+    const tokens = new Set(loc.split(/[^a-z0-9]+/));
+    for (const [slug, { phrases, codes }] of PLACE_MATCH) {
+      let hit = false;
+      for (const phrase of phrases) {
+        if (loc.includes(phrase)) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) {
+        for (const code of codes) {
+          if (tokens.has(code)) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) counts.set(slug, counts.get(slug) + 1);
+    }
+  }
+  placeCountCache.set(index, counts);
   return counts;
 }
 
