@@ -121,6 +121,38 @@ test("place counts agree with matchesPlace and finish on a large index", () => {
   assert.ok(Date.now() - start < 1000);
 });
 
+test("warm caches counts, companies, and searches, and the search memo stays bounded", () => {
+  const index = [
+    job({ id: "a", title: "Software Engineer", company: "Acme", location: "Accra, Ghana", remote: false }),
+    job({ id: "b", title: "Nurse", company: "Korle Bu", location: "Accra, Ghana", remote: true }),
+    job({ id: "c", title: "Designer", company: "Acme", location: "Paris, France", remote: false }),
+  ];
+  seo.warm(index);
+  const counts = seo.placeCounts(index);
+  assert.equal(seo.placeCounts(index), counts);
+  const companies = seo.companiesFrom(index);
+  assert.equal(seo.companiesFrom(index), companies);
+  assert.equal(companies.get("acme").count, 2);
+  const remote = seo.selectJobs(index, { remote: true });
+  assert.equal(seo.selectJobs(index, { remote: true }), remote);
+  assert.deepEqual(remote.jobs.map((row) => row.id), ["b"]);
+  const all = seo.selectJobs(index, {});
+  const onsite = seo.selectJobs(index, { remote: false });
+  assert.notEqual(all, onsite);
+  assert.deepEqual(onsite.jobs.map((row) => row.id).sort(), ["a", "c"]);
+
+  const first = seo.selectJobs(index, { q: "role0" });
+  first.marker = "kept";
+  for (let i = 1; i < 80; i += 1) seo.selectJobs(index, { q: `role${i}` });
+  const again = seo.selectJobs(index, { q: "role0" });
+  assert.equal(again.marker, undefined);
+  const cold = seo.selectJobs(index.map((row) => ({ ...row })), { q: "role0" });
+  assert.deepEqual(again.jobs.map((row) => row.id), cold.jobs.map((row) => row.id));
+
+  const other = [job({ id: "z", title: "Designer", company: "Other", location: "Paris, France" })];
+  assert.notEqual(seo.placeCounts(other), counts);
+});
+
 test("empty landing page is noindex; full one is indexable with ItemList", () => {
   const empty = seo.renderListingPage({ path: "/jobs/in/accra", h1: "Jobs in Accra", title: "t", intro: "i", jobs: [], total: 0 });
   assert.ok(empty.includes('content="noindex, follow"'));
