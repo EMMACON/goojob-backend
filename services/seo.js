@@ -566,10 +566,55 @@ function searchHref({ q = "", remote, location = "" }) {
   return s ? `/search?${s}` : "/search";
 }
 
+// Per-index caches. The index array is replaced on every refresh, so a
+// WeakMap keyed by that array drops the old results on its own.
+const placeCountCache = new WeakMap();
+const companyCache = new WeakMap();
+const selectCache = new WeakMap();
+// Landing pages warm about 42 queries (remote, 6 categories, the places).
+// Anything past this is dropped, oldest first, so a burst of odd searches
+// cannot keep a copy of the whole index for every string someone types.
+const SELECT_CACHE_MAX = 64;
+
+function selectCacheKey(parsed) {
+  return JSON.stringify([
+    parsed.keywords,
+    parsed.location,
+    parsed.remote === true ? 1 : parsed.remote === false ? 0 : null,
+    parsed.type || "",
+    parsed.hybrid === true,
+  ]);
+}
+
 // Rank the cached fresh index in memory: same matcher as /api/jobs/search.
-function selectJobs(index, { q = "", remote, location = "" }) {
-  const parsed = parseSearchQuery({ q, remote, location });
-  return rankJobs(index, parsed);
+function selectJobs(index, query = {}) {
+  let byKey = selectCache.get(index);
+  if (!byKey) {
+    byKey = new Map();
+    selectCache.set(index, byKey);
+  }
+  const parsed = parseSearchQuery(query);
+  const key = selectCacheKey(parsed);
+  if (byKey.has(key)) {
+    const hit = byKey.get(key);
+    byKey.delete(key);
+    byKey.set(key, hit);
+    return hit;
+  }
+  const value = rankJobs(index, parsed);
+  byKey.set(key, value);
+  while (byKey.size > SELECT_CACHE_MAX) byKey.delete(byKey.keys().next().value);
+  return value;
+}
+
+// Do the heavy work once per index refresh, before a visitor waits on it.
+function warm(index) {
+  if (!Array.isArray(index)) return;
+  placeCounts(index);
+  companiesFrom(index);
+  selectJobs(index, { remote: true });
+  for (const cat of Object.values(CATEGORIES)) selectJobs(index, { q: cat.q });
+  for (const place of Object.values(PLACES)) selectJobs(index, { location: place.name });
 }
 
 // Same answers as matchesPlace, without rebuilding city lists and regular
@@ -602,15 +647,19 @@ for (const [slug, place] of Object.entries(PLACES)) {
   PLACE_MATCH.set(slug, { phrases: [...phrases], codes });
 }
 
-const placeCountCache = new WeakMap();
-
 function placeCounts(index) {
   const cached = placeCountCache.get(index);
   if (cached) return cached;
   const counts = new Map();
   for (const slug of PLACE_MATCH.keys()) counts.set(slug, 0);
+  // Many jobs share a location string. Fold and test each distinct one once.
+  const byLocation = new Map();
   for (const job of index) {
-    const loc = fold(job.location);
+    const key = String(job.location ?? "");
+    byLocation.set(key, (byLocation.get(key) || 0) + 1);
+  }
+  for (const [raw, count] of byLocation) {
+    const loc = fold(raw);
     if (!loc) continue;
     const tokens = new Set(loc.split(/[^a-z0-9]+/));
     for (const [slug, { phrases, codes }] of PLACE_MATCH) {
@@ -629,7 +678,7 @@ function placeCounts(index) {
           }
         }
       }
-      if (hit) counts.set(slug, counts.get(slug) + 1);
+      if (hit) counts.set(slug, counts.get(slug) + count);
     }
   }
   placeCountCache.set(index, counts);
@@ -637,6 +686,8 @@ function placeCounts(index) {
 }
 
 function companiesFrom(index) {
+  const cached = companyCache.get(index);
+  if (cached) return cached;
   const map = new Map();
   for (const job of index) {
     const slug = slugify(job.company, 60);
@@ -645,6 +696,7 @@ function companiesFrom(index) {
     if (hit) hit.count += 1;
     else map.set(slug, { slug, name: job.company, count: 1, latest: job.posted_at });
   }
+  companyCache.set(index, map);
   return map;
 }
 
@@ -726,6 +778,7 @@ module.exports = {
   renderListingPage,
   searchHref,
   selectJobs,
+  warm,
   placeCounts,
   companiesFrom,
   categoryLinks,

@@ -277,6 +277,11 @@ async function getSeoIndex() {
   if (!seoIndexCache.pending) {
     seoIndexCache.pending = loadSeoIndex()
       .then((rows) => {
+        try {
+          require("./seo").warm(rows);
+        } catch (err) {
+          console.error("[seo] warm failed:", err.message);
+        }
         seoIndexCache.value = rows;
         seoIndexCache.at = Date.now();
         return rows;

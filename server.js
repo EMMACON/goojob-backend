@@ -82,6 +82,15 @@ cron.schedule("0 2 * * *", () => {
   runFullCrawl().catch((err) => console.error("[CRON] full", err.message));
 });
 
+// Keep the SEO index loaded so landing pages and sitemaps never wait on
+// a cold Supabase read. Five seconds after boot, then every 20 minutes,
+// which is inside the 30 minute index TTL.
+function warmSeoIndex() {
+  getSeoIndex().catch((err) => console.error("[seo] warm-up failed:", err.message));
+}
+setTimeout(warmSeoIndex, 5000);
+setInterval(warmSeoIndex, 20 * 60 * 1000);
+
 // Announce new job pages to Google (only if the Indexing API is configured).
 cron.schedule("30 */6 * * *", () => {
   getSeoIndex()
@@ -95,9 +104,6 @@ app.listen(PORT, () => {
   console.log(`✅ Goojob running on port ${PORT}`);
   // Warm the index-size cache so the first search doesn't wait on a count.
   getJobCount().catch(() => {});
-  // Warm the SEO index off the request path. A cold index is a long wait
-  // before the first byte of a landing page.
-  getSeoIndex().catch(() => {});
   if (process.env.CRAWL_ON_BOOT !== "false") {
     noteBootCrawl();
     setTimeout(() => {
