@@ -318,6 +318,7 @@ function headHtml({ title, description, canonical, robots, jsonLd = [] }) {
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${ADS_ID}');</script>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="google-site-verification" content="BKYqMyh3-O3IZlsIpA8CF4z8tSMgYmYdBW2cPzC1q80" />
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}" />
 ${robots ? `<meta name="robots" content="${esc(robots)}" />` : ""}
