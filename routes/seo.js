@@ -33,75 +33,173 @@ function fail(res, err, label) {
   res.status(503).set("Retry-After", "120").set("Cache-Control", "no-store").send("Temporarily unavailable");
 }
 
+function pageNumber(value) {
+  if (!/^[1-9]\d*$/.test(String(value || ""))) return null;
+  const n = Number(value);
+  return n > 10000 ? null : n;
+}
+
+function listingOr404(res, html) {
+  if (!html) return sendHtml(res, 404, seo.renderNotFoundPage());
+  return sendHtml(res, 200, html);
+}
+
+async function remoteListing(page) {
+  const index = await getSeoIndex();
+  const { jobs, total } = seo.selectJobs(index, { remote: true });
+  return seo.renderListingPage({
+    ...seo.REMOTE_PAGE,
+    jobs,
+    total,
+    page,
+    searchHref: seo.searchHref({ remote: true }),
+    related: [
+      { title: "Browse by role", links: seo.categoryLinks("remote") },
+      { title: "Browse by location", links: seo.placeLinks(null, seo.placeCounts(index)) },
+    ],
+  });
+}
+
+async function categoryListing(slug, page) {
+  const category = seo.CATEGORIES[slug];
+  if (!category) return undefined;
+  const index = await getSeoIndex();
+  const { jobs, total } = seo.selectJobs(index, { q: category.q });
+  return seo.renderListingPage({
+    path: `/jobs/${slug}`,
+    h1: category.h1,
+    title: category.title,
+    intro: category.intro,
+    jobs,
+    total,
+    page,
+    searchHref: seo.searchHref({ q: category.q }),
+    related: [
+      { title: "Browse by role", links: seo.categoryLinks(slug) },
+      { title: "Browse by location", links: seo.placeLinks(null, seo.placeCounts(index)) },
+    ],
+  });
+}
+
+async function placeListing(rawSlug, page) {
+  const slug = String(rawSlug).toLowerCase();
+  const place = seo.PLACES[slug];
+  if (!place) return undefined;
+  if (rawSlug !== slug) return { redirect: seo.placePath(slug) };
+  const index = await getSeoIndex();
+  const { jobs, total } = seo.selectJobs(index, { location: place.name });
+  return seo.renderListingPage({
+    path: seo.placePath(slug),
+    h1: `Jobs in ${place.name}`,
+    title: `Jobs in ${place.name} — Apply Direct on the Company Site | Goojob`,
+    intro: `Open roles in ${place.name} from employers' own career sites. Apply opens the official posting.`,
+    jobs,
+    total,
+    page,
+    searchHref: seo.searchHref({ location: place.name }),
+    related: [
+      { title: "Browse by role", links: seo.categoryLinks() },
+      { title: "Other locations", links: seo.placeLinks(slug, seo.placeCounts(index)) },
+    ],
+  });
+}
+
+async function companyListing(rawSlug, page) {
+  const index = await getSeoIndex();
+  const company = seo.companiesFrom(index).get(String(rawSlug).toLowerCase());
+  if (!company) return undefined;
+  if (rawSlug !== company.slug) return { redirect: `/companies/${company.slug}` };
+  const jobs = index.filter((job) => seo.slugify(job.company, 60) === company.slug);
+  return seo.renderListingPage({
+    path: `/companies/${company.slug}`,
+    h1: `${company.name} jobs`,
+    title: `${company.name} Jobs — ${jobs.length} Open Roles | Goojob`,
+    intro: `Open roles at ${company.name}. Every Apply link goes straight to ${company.name}'s own posting.`,
+    jobs,
+    total: jobs.length,
+    page,
+    searchHref: seo.searchHref({ q: company.name }),
+    related: [{ title: "Browse by role", links: seo.categoryLinks() }],
+  });
+}
+
+function sendListing(res, result) {
+  if (!result) return sendHtml(res, 404, seo.renderNotFoundPage());
+  if (result.redirect) return res.redirect(301, result.redirect);
+  return listingOr404(res, result);
+}
+
 // ─── Landing pages ────────────────────────────────────────────
-router.get("/remote-jobs", async (req, res) => {
+router.get("/remote-jobs/page/:page", async (req, res) => {
   try {
-    const index = await getSeoIndex();
-    const { jobs, total } = seo.selectJobs(index, { remote: true });
-    const html = seo.renderListingPage({
-      ...seo.REMOTE_PAGE,
-      jobs,
-      total,
-      searchHref: seo.searchHref({ remote: true }),
-      related: [
-        { title: "Browse by role", links: seo.categoryLinks("remote") },
-        { title: "Browse by location", links: seo.placeLinks(null, seo.placeCounts(index)) },
-      ],
-    });
-    sendHtml(res, 200, html);
+    const page = pageNumber(req.params.page);
+    if (page == null) return sendHtml(res, 404, seo.renderNotFoundPage());
+    if (page === 1) return res.redirect(301, "/remote-jobs");
+    sendListing(res, await remoteListing(page));
   } catch (err) {
     fail(res, err, "remote");
   }
 });
 
-router.get("/jobs/in/:place", async (req, res) => {
+router.get("/remote-jobs", async (req, res) => {
   try {
+    sendListing(res, await remoteListing(1));
+  } catch (err) {
+    fail(res, err, "remote");
+  }
+});
+
+router.get("/jobs/in/:place/page/:page", async (req, res) => {
+  try {
+    const page = pageNumber(req.params.page);
+    if (page == null) return sendHtml(res, 404, seo.renderNotFoundPage());
     const slug = String(req.params.place).toLowerCase();
-    const place = seo.PLACES[slug];
-    if (!place) return sendHtml(res, 404, seo.renderNotFoundPage());
-    if (req.params.place !== slug) return res.redirect(301, seo.placePath(slug));
-    const index = await getSeoIndex();
-    const { jobs, total } = seo.selectJobs(index, { location: place.name });
-    const html = seo.renderListingPage({
-      path: seo.placePath(slug),
-      h1: `Jobs in ${place.name}`,
-      title: `Jobs in ${place.name} — Apply Direct on the Company Site | Goojob`,
-      intro: `Open roles in ${place.name} from employers' own career sites. Apply opens the official posting.`,
-      jobs,
-      total,
-      searchHref: seo.searchHref({ location: place.name }),
-      related: [
-        { title: "Browse by role", links: seo.categoryLinks() },
-        { title: "Other locations", links: seo.placeLinks(slug, seo.placeCounts(index)) },
-      ],
-    });
-    sendHtml(res, 200, html);
+    if (!seo.PLACES[slug]) return sendHtml(res, 404, seo.renderNotFoundPage());
+    if (page === 1) return res.redirect(301, seo.placePath(slug));
+    sendListing(res, await placeListing(req.params.place, page));
   } catch (err) {
     fail(res, err, "place");
   }
 });
 
-router.get("/companies/:company", async (req, res) => {
+router.get("/jobs/in/:place", async (req, res) => {
   try {
-    const slug = String(req.params.company);
-    const index = await getSeoIndex();
-    const company = seo.companiesFrom(index).get(slug.toLowerCase());
-    if (!company) return sendHtml(res, 404, seo.renderNotFoundPage());
-    if (slug !== company.slug) return res.redirect(301, `/companies/${company.slug}`);
-    const jobs = index.filter((job) => seo.slugify(job.company, 60) === company.slug);
-    const html = seo.renderListingPage({
-      path: `/companies/${company.slug}`,
-      h1: `${company.name} jobs`,
-      title: `${company.name} Jobs — ${jobs.length} Open Roles | Goojob`,
-      intro: `Open roles at ${company.name}. Every Apply link goes straight to ${company.name}'s own posting.`,
-      jobs,
-      total: jobs.length,
-      searchHref: seo.searchHref({ q: company.name }),
-      related: [{ title: "Browse by role", links: seo.categoryLinks() }],
-    });
-    sendHtml(res, 200, html);
+    sendListing(res, await placeListing(req.params.place, 1));
+  } catch (err) {
+    fail(res, err, "place");
+  }
+});
+
+router.get("/companies/:company/page/:page", async (req, res) => {
+  try {
+    const page = pageNumber(req.params.page);
+    if (page == null) return sendHtml(res, 404, seo.renderNotFoundPage());
+    const company = String(req.params.company);
+    if (page === 1) return res.redirect(301, `/companies/${company.toLowerCase()}`);
+    sendListing(res, await companyListing(company, page));
   } catch (err) {
     fail(res, err, "company");
+  }
+});
+
+router.get("/companies/:company", async (req, res) => {
+  try {
+    sendListing(res, await companyListing(req.params.company, 1));
+  } catch (err) {
+    fail(res, err, "company");
+  }
+});
+
+router.get("/jobs/:slug/page/:page", async (req, res) => {
+  try {
+    const page = pageNumber(req.params.page);
+    if (page == null) return sendHtml(res, 404, seo.renderNotFoundPage());
+    const slug = String(req.params.slug);
+    if (!seo.CATEGORIES[slug]) return sendHtml(res, 404, seo.renderNotFoundPage());
+    if (page === 1) return res.redirect(301, `/jobs/${slug}`);
+    sendListing(res, await categoryListing(slug, page));
+  } catch (err) {
+    fail(res, err, "category");
   }
 });
 
@@ -111,22 +209,7 @@ router.get("/jobs/:slug", async (req, res) => {
   const category = seo.CATEGORIES[slug];
   if (category) {
     try {
-      const index = await getSeoIndex();
-      const { jobs, total } = seo.selectJobs(index, { q: category.q });
-      const html = seo.renderListingPage({
-        path: `/jobs/${slug}`,
-        h1: category.h1,
-        title: category.title,
-        intro: category.intro,
-        jobs,
-        total,
-        searchHref: seo.searchHref({ q: category.q }),
-        related: [
-          { title: "Browse by role", links: seo.categoryLinks(slug) },
-          { title: "Browse by location", links: seo.placeLinks(null, seo.placeCounts(index)) },
-        ],
-      });
-      return sendHtml(res, 200, html);
+      return sendListing(res, await categoryListing(slug, 1));
     } catch (err) {
       return fail(res, err, "category");
     }
@@ -144,15 +227,23 @@ router.get("/jobs/:slug", async (req, res) => {
     if (`/jobs/${slug}` !== canonicalPath) return res.redirect(301, canonicalPath);
 
     let related = [];
+    let similar = [];
     try {
       const index = await getSeoIndex();
       related = index
         .filter((other) => other.company === job.company && other.id !== job.id)
-        .slice(0, 5);
+        .slice(0, 12);
+      const cat = seo.categorySlugForTitle(job.title);
+      if (cat) {
+        const seen = new Set([job.id, ...related.map((other) => other.id)]);
+        similar = seo.selectJobs(index, { q: seo.CATEGORIES[cat].q }).jobs
+          .filter((other) => !seen.has(other.id))
+          .slice(0, 8);
+      }
     } catch {
       // the page still works without related jobs
     }
-    sendHtml(res, 200, seo.renderJobPage(job, { related }));
+    sendHtml(res, 200, seo.renderJobPage(job, { related, similar }));
   } catch (err) {
     if (err.response?.status === 400) return sendHtml(res, 404, seo.renderNotFoundPage());
     fail(res, err, "job");

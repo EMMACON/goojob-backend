@@ -286,9 +286,14 @@ const EXTRA_CSS = `
 .latest-company{font-size:13px;color:var(--muted,#595959);margin-top:2px}
 .latest-apply{font-size:13px;font-weight:600;color:#14632a;flex-shrink:0;text-decoration:none}
 .more-link{display:inline-block;margin-top:16px;font-weight:600;color:#111}
+.page-nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.page-nav a,.page-nav span{display:inline-flex;align-items:center;min-height:36px;padding:4px 10px;border:1px solid #e0e0da;border-radius:999px;text-decoration:none;color:#111;font-size:13px;background:#fff}
+.page-nav span[aria-current]{background:#111;color:#fff;border-color:#111}
+.footer-browse{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 14px;max-width:760px}
+.footer-browse a{font-size:13px;color:#595959;text-decoration:none}
 `;
 
-function headHtml({ title, description, canonical, robots, jsonLd = [] }) {
+function headHtml({ title, description, canonical, robots, jsonLd = [], prev = "", next = "" }) {
   const scripts = jsonLd
     .map((data) => `<script type="application/ld+json">${jsonForScript(data)}</script>`)
     .join("\n");
@@ -305,6 +310,8 @@ function headHtml({ title, description, canonical, robots, jsonLd = [] }) {
 <meta name="description" content="${esc(description)}" />
 ${robots ? `<meta name="robots" content="${esc(robots)}" />` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}" />` : ""}
+${prev ? `<link rel="prev" href="${esc(prev)}" />` : ""}
+${next ? `<link rel="next" href="${esc(next)}" />` : ""}
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:wght@700&display=swap" rel="stylesheet" />
@@ -322,6 +329,7 @@ ${canonical ? `<meta property="og:url" content="${esc(canonical)}" />` : ""}
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${esc(title)}" />
 <meta name="twitter:description" content="${esc(description)}" />
+${canonical ? `<meta name="twitter:url" content="${esc(canonical)}" />` : ""}
 <meta name="twitter:image" content="${SITE_ORIGIN}/og.png" />
 ${scripts}
 </head>`;
@@ -342,8 +350,12 @@ function searchFormHtml() {
 
 function footerHtml() {
   const year = new Date().getFullYear();
+  const browse = [...categoryLinks(), ...placeLinks()]
+    .map((link) => `<a href="${esc(link.path)}">${esc(link.name)}</a>`)
+    .join("");
   return `<footer class="site-footer">
     <nav class="footer-nav" aria-label="Footer"><a href="/">Home</a><a href="/remote-jobs">Remote jobs</a><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Contact</a></nav>
+    <nav class="footer-browse" aria-label="Browse jobs">${browse}</nav>
     <div class="site-footer-row"><a class="footer-email" href="mailto:contact@goojob.io">contact@goojob.io</a></div>
     <p class="footer-copy">© ${year} Goojob</p>
   </footer>`;
@@ -400,6 +412,61 @@ function jobCardHtml(job) {
   </div>`;
 }
 
+function categorySlugForTitle(title) {
+  const text = String(title || "").toLowerCase();
+  for (const [slug, cat] of Object.entries(CATEGORIES)) {
+    if (text.includes(cat.q)) return slug;
+  }
+  return "";
+}
+
+function placeSlugForLocation(location) {
+  const text = String(location || "").toLowerCase();
+  let city = "";
+  let cityLen = 0;
+  let country = "";
+  let countryLen = 0;
+  for (const [slug, place] of Object.entries(PLACES)) {
+    if (!text.includes(String(place.name).toLowerCase())) continue;
+    const kind = lookupPlace(place.name)?.kind;
+    if (kind === "city" && place.name.length > cityLen) {
+      city = slug;
+      cityLen = place.name.length;
+    } else if (kind === "country" && place.name.length > countryLen) {
+      country = slug;
+      countryLen = place.name.length;
+    }
+  }
+  return city || country;
+}
+
+function listingPageCount(total) {
+  return Math.max(1, Math.ceil((Number(total) || 0) / LANDING_LIMIT));
+}
+
+function listingPath(path, page) {
+  const n = Number(page) || 1;
+  return n <= 1 ? path : `${path}/page/${n}`;
+}
+
+function paginationHtml(path, page, total) {
+  const pages = listingPageCount(total);
+  if (pages <= 1) return "";
+  const current = page;
+  const links = [];
+  if (current > 1) links.push(`<a rel="prev" href="${esc(listingPath(path, current - 1))}">Previous</a>`);
+  // Page 1 links to every page, so any job page is two hops from the first listing.
+  const targets = current === 1
+    ? Array.from({ length: pages }, (_, i) => i + 1)
+    : [1, current - 1, current, current + 1, pages].filter((n, i, all) => n >= 1 && n <= pages && all.indexOf(n) === i);
+  for (const n of targets) {
+    if (n === current) links.push(`<span aria-current="page">${n}</span>`);
+    else links.push(`<a href="${esc(listingPath(path, n))}">${n}</a>`);
+  }
+  if (current < pages) links.push(`<a rel="next" href="${esc(listingPath(path, current + 1))}">Next</a>`);
+  return `<nav class="page-nav" aria-label="Pages">${links.join("")}</nav>`;
+}
+
 function linkChips(links) {
   return `<div class="seo-links">${links.map((l) => `<a href="${esc(l.path)}">${esc(l.name)}</a>`).join("")}</div>`;
 }
@@ -419,7 +486,7 @@ function placeLinks(exclude, counts) {
 }
 
 // ─── Job page ─────────────────────────────────────────────────
-function renderJobPage(job, { related = [], now = Date.now() } = {}) {
+function renderJobPage(job, { related = [], similar = [], now = Date.now() } = {}) {
   const canonical = `${SITE_ORIGIN}${jobPath(job)}`;
   const apply = safeUrl(job.apply_url);
   const host = hostOf(apply);
@@ -438,12 +505,21 @@ function renderJobPage(job, { related = [], now = Date.now() } = {}) {
     ...(cPath ? [{ name: `${job.company} jobs`, path: cPath }] : []),
     { name: job.title, path: jobPath(job) },
   ];
+  const cat = categorySlugForTitle(job.title);
+  const place = placeSlugForLocation(job.location);
+  const contextLinks = [
+    ...(cat ? [{ path: `/jobs/${cat}`, name: CATEGORIES[cat].h1 }] : []),
+    ...(place ? [{ path: placePath(place), name: `Jobs in ${PLACES[place].name}` }] : []),
+  ];
 
   const desc = plainText(job.description);
   const relatedHtml = related.length
     ? `<section class="seo-section"><h2>More jobs at ${esc(job.company)}</h2><div class="latest-list">${related
         .map(jobCardHtml)
         .join("")}</div>${cPath ? `<a class="more-link" href="${esc(cPath)}">All ${esc(job.company)} jobs →</a>` : ""}</section>`
+    : "";
+  const similarHtml = similar.length
+    ? `<section class="seo-section"><h2>Similar jobs</h2><div class="latest-list">${similar.map(jobCardHtml).join("")}</div></section>`
     : "";
 
   const body = `<main class="seo-main">
@@ -455,7 +531,9 @@ function renderJobPage(job, { related = [], now = Date.now() } = {}) {
     <p class="apply-note">Apply opens the official posting for this role on ${esc(job.company)}'s site. Goojob doesn't take applications.</p>` : ""}
     ${desc ? `<div class="job-desc">${esc(desc)}</div>` : ""}
     ${apply && desc ? `<a class="apply-big" href="${esc(apply)}" target="_blank" rel="noopener nofollow" ${applyAttrs(job)}>Apply</a>` : ""}
+    ${contextLinks.length ? `<section class="seo-section"><h2>More like this</h2>${linkChips(contextLinks)}</section>` : ""}
     ${relatedHtml}
+    ${similarHtml}
     <section class="seo-section"><h2>Browse jobs</h2>${linkChips(categoryLinks())}</section>
   </main>`;
 
@@ -494,23 +572,29 @@ function renderNotFoundPage() {
 }
 
 // ─── Landing pages ────────────────────────────────────────────
-function renderListingPage({ path, h1, title, intro, jobs, total, searchHref, related = [], now = Date.now() }) {
-  const canonical = `${SITE_ORIGIN}${path}`;
-  const shown = jobs.slice(0, LANDING_LIMIT);
+function renderListingPage({ path, h1, title, intro, jobs, total, searchHref, related = [], page = 1 }) {
+  const pages = listingPageCount(total);
+  const current = Math.max(1, Number(page) || 1);
+  if (current > pages) return null;
+  const shown = jobs.slice((current - 1) * LANDING_LIMIT, current * LANDING_LIMIT);
+  const canonicalPath = listingPath(path, current);
+  const canonical = `${SITE_ORIGIN}${canonicalPath}`;
   const countLine = total
     ? `${total.toLocaleString("en-US")} open ${total === 1 ? "role" : "roles"} right now, updated several times a day.`
     : "No open roles right now. New postings are added several times a day.";
   const description = truncate(`${intro} ${countLine}`, 155);
   const crumbs = [{ name: "Home", path: "/" }, { name: h1, path }];
+  const pageTitle = current > 1 ? `${title} — Page ${current}` : title;
+  const pageH1 = current > 1 ? `${h1} — page ${current}` : h1;
 
   const listSchema = {
     "@context": "https://schema.org",
     "@type": "ItemList",
-    name: h1,
+    name: pageH1,
     numberOfItems: shown.length,
     itemListElement: shown.map((job, index) => ({
       "@type": "ListItem",
-      position: index + 1,
+      position: (current - 1) * LANDING_LIMIT + index + 1,
       url: `${SITE_ORIGIN}${jobPath(job)}`,
       name: job.title,
     })),
@@ -518,9 +602,10 @@ function renderListingPage({ path, h1, title, intro, jobs, total, searchHref, re
 
   const body = `<main class="seo-main">
     ${crumbsHtml(crumbs)}
-    <h1>${esc(h1)}</h1>
+    <h1>${esc(pageH1)}</h1>
     <p class="seo-lede">${esc(intro)} ${esc(countLine)}</p>
     ${shown.length ? `<div class="latest-list">${shown.map(jobCardHtml).join("")}</div>` : ""}
+    ${paginationHtml(path, current, total)}
     ${searchHref && total > shown.length ? `<a class="more-link" href="${esc(searchHref)}">See all ${total.toLocaleString("en-US")} →</a>` : ""}
     ${related
       .filter((group) => group.links.length)
@@ -530,9 +615,11 @@ function renderListingPage({ path, h1, title, intro, jobs, total, searchHref, re
 
   return pageHtml({
     head: {
-      title,
+      title: pageTitle,
       description,
       canonical,
+      prev: current > 1 ? `${SITE_ORIGIN}${listingPath(path, current - 1)}` : "",
+      next: current < pages ? `${SITE_ORIGIN}${listingPath(path, current + 1)}` : "",
       robots: total ? "" : "noindex, follow",
       jsonLd: [listSchema, breadcrumbSchema(crumbs)],
     },
@@ -698,44 +785,70 @@ function urlset(entries) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows}\n</urlset>\n`;
 }
 
-function sitemapIndex(index, now = Date.now()) {
-  const today = isoDate(now);
+function newestDate(jobs) {
+  let max = "";
+  for (const job of jobs) {
+    if (!isFresh(job)) continue;
+    const day = isoDate(job.posted_at);
+    if (day > max) max = day;
+  }
+  return max;
+}
+
+function sitemapEntries(name, index) {
+  if (name === "pages") return STATIC_PATHS.map((path) => ({ path }));
+  if (name === "landing") {
+    const entries = [];
+    const remote = selectJobs(index, { remote: true });
+    if (remote.total) entries.push({ path: REMOTE_PAGE.path, lastmod: newestDate(remote.jobs) });
+    for (const [slug, cat] of Object.entries(CATEGORIES)) {
+      const found = selectJobs(index, { q: cat.q });
+      if (found.total) entries.push({ path: `/jobs/${slug}`, lastmod: newestDate(found.jobs) });
+    }
+    const counts = placeCounts(index);
+    for (const [slug, place] of Object.entries(PLACES)) {
+      if ((counts.get(slug) || 0) > 0) {
+        const found = selectJobs(index, { location: place.name });
+        entries.push({ path: placePath(slug), lastmod: newestDate(found.jobs) });
+      }
+    }
+    return entries;
+  }
+  if (name === "companies") {
+    return [...companiesFrom(index).values()]
+      .filter((company) => company.latest && isFresh({ posted_at: company.latest }))
+      .map((company) => ({ path: `/companies/${company.slug}`, lastmod: isoDate(company.latest) }));
+  }
+  const match = /^jobs-(\d+)$/.exec(name);
+  if (!match) return null;
+  const page = Number(match[1]);
+  const slice = index
+    .slice((page - 1) * JOBS_PER_SITEMAP, page * JOBS_PER_SITEMAP)
+    .filter((job) => isFresh(job));
+  if (!slice.length && page > 1) return null;
+  return slice.map((job) => ({ path: jobPath(job), lastmod: isoDate(job.posted_at) }));
+}
+
+function sitemapIndex(index) {
   const files = ["pages", "landing", "companies"];
-  const jobFiles = Math.max(1, Math.ceil(index.length / JOBS_PER_SITEMAP));
+  const freshCount = index.filter((job) => isFresh(job)).length;
+  const jobFiles = Math.max(1, Math.ceil(freshCount / JOBS_PER_SITEMAP));
   for (let i = 1; i <= jobFiles; i += 1) files.push(`jobs-${i}`);
   const rows = files
-    .map((name) => `  <sitemap><loc>${SITE_ORIGIN}/sitemaps/${name}.xml</loc><lastmod>${today}</lastmod></sitemap>`)
+    .map((name) => {
+      const entries = sitemapEntries(name, index) || [];
+      let lastmod = "";
+      for (const entry of entries) if (entry.lastmod && entry.lastmod > lastmod) lastmod = entry.lastmod;
+      return `  <sitemap><loc>${SITE_ORIGIN}/sitemaps/${name}.xml</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ""}</sitemap>`;
+    })
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows}\n</sitemapindex>\n`;
 }
 
 function sitemapFile(name, index) {
-  if (name === "pages") return urlset(STATIC_PATHS.map((path) => ({ path })));
-  if (name === "landing") {
-    const entries = [];
-    if (selectJobs(index, { remote: true }).total) entries.push({ path: REMOTE_PAGE.path });
-    for (const [slug, cat] of Object.entries(CATEGORIES)) {
-      if (selectJobs(index, { q: cat.q }).total) entries.push({ path: `/jobs/${slug}` });
-    }
-    const counts = placeCounts(index);
-    for (const slug of Object.keys(PLACES)) {
-      if ((counts.get(slug) || 0) > 0) entries.push({ path: placePath(slug) });
-    }
-    return urlset(entries);
-  }
-  if (name === "companies") {
-    return urlset(
-      [...companiesFrom(index).values()].map((c) => ({ path: `/companies/${c.slug}`, lastmod: isoDate(c.latest) }))
-    );
-  }
-  const match = /^jobs-(\d+)$/.exec(name);
-  if (match) {
-    const page = Number(match[1]);
-    const slice = index.slice((page - 1) * JOBS_PER_SITEMAP, page * JOBS_PER_SITEMAP);
-    if (!slice.length && page > 1) return null;
-    return urlset(slice.map((job) => ({ path: jobPath(job), lastmod: isoDate(job.posted_at) })));
-  }
-  return null;
+  const entries = sitemapEntries(name, index);
+  if (!entries) return null;
+  return urlset(entries);
 }
 
 module.exports = {
@@ -766,6 +879,7 @@ module.exports = {
   companiesFrom,
   categoryLinks,
   placeLinks,
+  categorySlugForTitle,
   sitemapIndex,
   sitemapFile,
   isFresh,
