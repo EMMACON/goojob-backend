@@ -190,6 +190,75 @@ test("sitemaps list job, landing, company and static pages; no search URL", () =
   assert.equal(seo.sitemapFile("nope", index), null);
 });
 
+test("listing pages paginate with crawlable links and a self canonical", () => {
+  const many = Array.from({ length: 51 }, (_, i) => job({
+    id: `3f2b8c1a-1111-4a2b-9c3d-${String(i).padStart(12, "0")}`,
+    title: `Engineer ${i}`,
+    company: "Acme",
+  }));
+  const page2 = seo.renderListingPage({
+    path: "/jobs/engineering",
+    h1: "Engineering jobs",
+    title: "Engineering Jobs — Apply Direct on the Company Site | Goojob",
+    intro: "Software roles.",
+    jobs: many,
+    total: many.length,
+    page: 2,
+  });
+  assert.ok(page2.includes('rel="canonical" href="https://www.goojob.io/jobs/engineering/page/2"'));
+  assert.ok(page2.includes("<h1>Engineering jobs — page 2</h1>"));
+  assert.ok(page2.includes("Page 2</title>"));
+  assert.ok(page2.includes(seo.jobPath(many[50])));
+  assert.ok(!page2.includes(seo.jobPath(many[0])));
+  assert.ok(page2.includes('rel="prev" href="/jobs/engineering"'));
+  assert.ok(page2.includes('href="https://boards.greenhouse.io/stripe/jobs/123"'));
+  const page1 = seo.renderListingPage({
+    path: "/jobs/engineering",
+    h1: "Engineering jobs",
+    title: "Engineering Jobs — Apply Direct on the Company Site | Goojob",
+    intro: "Software roles.",
+    jobs: many,
+    total: many.length,
+    page: 1,
+  });
+  assert.ok(page1.includes('rel="canonical" href="https://www.goojob.io/jobs/engineering"'));
+  assert.ok(page1.includes('href="/jobs/engineering/page/2"'));
+  assert.equal(seo.renderListingPage({
+    path: "/jobs/engineering",
+    h1: "Engineering jobs",
+    title: "t",
+    intro: "i",
+    jobs: many,
+    total: many.length,
+    page: 3,
+  }), null);
+});
+
+test("sitemap lastmod follows posting dates and drops expired jobs", () => {
+  const fresh = job({ posted_at: "2026-11-01T12:00:00.000Z" });
+  const stale = job({
+    id: "5a2b8c1a-1111-4a2b-9c3d-123456789abc",
+    title: "Old Role",
+    company: "Old Co",
+    posted_at: "2020-01-01T00:00:00.000Z",
+  });
+  const xml = seo.sitemapFile("jobs-1", [fresh, stale]);
+  assert.ok(xml.includes(seo.jobPath(fresh)));
+  assert.ok(xml.includes("<lastmod>2026-11-01</lastmod>"));
+  assert.ok(!xml.includes(stale.id));
+  const indexXml = seo.sitemapIndex([fresh, stale]);
+  assert.match(indexXml, /sitemaps\/jobs-1\.xml<\/loc><lastmod>2026-11-01<\/lastmod>/);
+  assert.ok(!indexXml.includes(`<lastmod>${new Date().toISOString().slice(0, 10)}</lastmod>`));
+  const schema = seo.jobPostingSchema(fresh);
+  assert.equal(schema.validThrough.slice(0, 10), "2026-12-16");
+  const html = seo.renderJobPage(fresh, {
+    similar: [job({ id: "6a2b8c1a-1111-4a2b-9c3d-123456789abc", title: "Nurse", company: "Other" })],
+  });
+  assert.ok(html.includes(">Similar jobs<"));
+  assert.ok(html.includes('href="/jobs/engineering"'));
+  assert.ok(!html.includes("utm_"));
+});
+
 test("indexing API: picks only unsent jobs within quota and signs a JWT", () => {
   const index = [{ id: "1" }, { id: "2" }, { id: "3" }];
   assert.deepEqual(pickJobs(index, { limit: 2, alreadySent: new Set(["1"]), usedToday: 0 }).map((j) => j.id), ["2", "3"]);
@@ -257,6 +326,12 @@ test("routes: 200 job page, 301 to canonical slug, 410 for removed or stale jobs
         assert.equal(res.status, 200, p);
       }
       res = await fetch(`${base}/companies/nobody`);
+      assert.equal(res.status, 404);
+
+      res = await fetch(`${base}/jobs/engineering/page/1`, { redirect: "manual" });
+      assert.equal(res.status, 301);
+      assert.equal(res.headers.get("location"), "/jobs/engineering");
+      res = await fetch(`${base}/jobs/engineering/page/2`);
       assert.equal(res.status, 404);
 
       res = await fetch(`${base}/sitemap.xml`);
