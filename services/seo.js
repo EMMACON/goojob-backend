@@ -6,6 +6,7 @@
 //
 // Everything in this file is pure (no network) so it can be tested.
 // ─────────────────────────────────────────────────────────────
+const { employmentTypeFor, baseSalaryFor, postalAddress } = require("./job-posting");
 const { lookupPlace, fold, citiesInCountry } = require("./places");
 const { MAX_JOB_AGE_DAYS, rankJobs, parseSearchQuery, isFresh } = require("./search");
 
@@ -196,33 +197,9 @@ function timeAgo(iso, now = Date.now()) {
 }
 
 // ─── Structured data ──────────────────────────────────────────
-const EMPLOYMENT_TYPES = {
-  "Full-time": "FULL_TIME",
-  "Part-time": "PART_TIME",
-  Contract: "CONTRACTOR",
-  Internship: "INTERN",
-};
 
 function addressFor(location) {
-  const parts = String(location || "")
-    .split(/\s*·\s*/)[0]
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part && !/^remote$/i.test(part));
-  if (!parts.length) return null;
-  let country = "";
-  for (const part of [...parts].reverse()) {
-    const place = lookupPlace(part);
-    if (place) {
-      country = place.kind === "country" ? place.name : place.country;
-      break;
-    }
-  }
-  const address = { "@type": "PostalAddress", addressLocality: parts[0] };
-  if (parts.length > 2) address.addressRegion = parts[1];
-  if (country) address.addressCountry = country;
-  else if (parts.length > 1) address.addressCountry = parts[parts.length - 1];
-  return address;
+  return postalAddress(location)?.address || null;
 }
 
 function validThrough(job) {
@@ -245,19 +222,24 @@ function jobPostingSchema(job) {
     hiringOrganization: { "@type": "Organization", name: job.company },
     url: `${SITE_ORIGIN}${jobPath(job)}`,
   };
-  const employment = EMPLOYMENT_TYPES[job.type];
+  const employment = employmentTypeFor(job);
   if (employment) schema.employmentType = employment;
   if (job.company_logo && safeUrl(job.company_logo)) schema.hiringOrganization.logo = job.company_logo;
 
-  const address = addressFor(job.location);
-  if (address) schema.jobLocation = { "@type": "Place", address };
+  const salary = baseSalaryFor(`${job.title || ""}\n${job.description || ""}`);
+  if (salary) schema.baseSalary = salary;
+
+  const located = postalAddress(job.location);
+  const address = located?.address;
+  const hasCity = Boolean(address?.addressLocality || address?.streetAddress);
   if (job.remote) {
     schema.jobLocationType = "TELECOMMUTE";
-    // Google requires an applicant location for remote roles. Use the
-    // country we can read from the location, or say "anywhere" honestly.
-    schema.applicantLocationRequirements = address?.addressCountry
-      ? { "@type": "Country", name: address.addressCountry }
-      : { "@type": "Country", name: "Worldwide" };
+    if (located?.countryName) {
+      schema.applicantLocationRequirements = { "@type": "Country", name: located.countryName };
+    }
+    if (hasCity) schema.jobLocation = { "@type": "Place", address };
+  } else if (address) {
+    schema.jobLocation = { "@type": "Place", address };
   }
   return schema;
 }
