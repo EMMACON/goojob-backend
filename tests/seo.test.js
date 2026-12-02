@@ -51,7 +51,10 @@ test("job page has one h1, canonical, direct Apply link and valid JobPosting", (
   assert.equal(posting.hiringOrganization.name, "Stripe");
   assert.equal(posting.employmentType, "FULL_TIME");
   assert.equal(posting.jobLocation.address.addressLocality, "London");
-  assert.equal(posting.jobLocation.address.addressCountry, "United Kingdom");
+  assert.equal(posting.jobLocation.address.addressCountry, "GB");
+  assert.equal(posting.jobLocation.address.streetAddress, undefined);
+  assert.equal(posting.jobLocation.address.postalCode, undefined);
+  assert.equal(posting.baseSalary, undefined);
   assert.ok(posting.datePosted && posting.validThrough > posting.datePosted);
   assert.equal(posting.directApply, undefined, "Apply happens on the employer site, so directApply must not be claimed");
   assert.equal(crumbs["@type"], "BreadcrumbList");
@@ -60,10 +63,16 @@ test("job page has one h1, canonical, direct Apply link and valid JobPosting", (
 test("remote jobs get TELECOMMUTE and an applicant location", () => {
   const posting = seo.jobPostingSchema(job({ remote: true, location: "Remote" }));
   assert.equal(posting.jobLocationType, "TELECOMMUTE");
-  assert.equal(posting.applicantLocationRequirements.name, "Worldwide");
+  assert.equal(posting.applicantLocationRequirements, undefined);
   assert.equal(posting.jobLocation, undefined);
   const uk = seo.jobPostingSchema(job({ remote: true, location: "Remote, United Kingdom" }));
+  assert.equal(uk.jobLocationType, "TELECOMMUTE");
   assert.equal(uk.applicantLocationRequirements.name, "United Kingdom");
+  assert.equal(uk.jobLocation, undefined);
+  const london = seo.jobPostingSchema(job({ remote: true, location: "London, United Kingdom" }));
+  assert.equal(london.jobLocation.address.addressLocality, "London");
+  assert.equal(london.jobLocation.address.addressCountry, "GB");
+  assert.equal(london.applicantLocationRequirements.name, "United Kingdom");
 });
 
 test("hostile job text cannot break out of HTML or JSON-LD", () => {
