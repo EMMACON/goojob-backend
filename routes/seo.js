@@ -123,6 +123,17 @@ async function companyListing(rawSlug, page) {
   });
 }
 
+// One URL per page. Trailing slashes and tracking queries are the duplicates
+// Search Console reports; the canonical target is the path with neither.
+router.use((req, res, next) => {
+  const original = req.originalUrl || req.url || "/";
+  const queryAt = original.indexOf("?");
+  const pathOnly = queryAt === -1 ? original : original.slice(0, queryAt);
+  const cleaned = pathOnly.length > 1 ? pathOnly.replace(/\/+$/, "") : pathOnly;
+  if (cleaned !== pathOnly || queryAt !== -1) return res.redirect(301, cleaned || "/");
+  return next();
+});
+
 function sendListing(res, result) {
   if (!result) return sendHtml(res, 404, seo.renderNotFoundPage());
   if (result.redirect) return res.redirect(301, result.redirect);
@@ -195,8 +206,12 @@ router.get("/jobs/:slug/page/:page", async (req, res) => {
     const page = pageNumber(req.params.page);
     if (page == null) return sendHtml(res, 404, seo.renderNotFoundPage());
     const slug = String(req.params.slug);
-    if (!seo.CATEGORIES[slug]) return sendHtml(res, 404, seo.renderNotFoundPage());
-    if (page === 1) return res.redirect(301, `/jobs/${slug}`);
+    const categorySlug = slug.toLowerCase();
+    if (!seo.CATEGORIES[categorySlug]) return sendHtml(res, 404, seo.renderNotFoundPage());
+    if (slug !== categorySlug) {
+      return res.redirect(301, page === 1 ? `/jobs/${categorySlug}` : `/jobs/${categorySlug}/page/${page}`);
+    }
+    if (page === 1) return res.redirect(301, `/jobs/${categorySlug}`);
     sendListing(res, await categoryListing(slug, page));
   } catch (err) {
     fail(res, err, "category");
@@ -206,10 +221,12 @@ router.get("/jobs/:slug/page/:page", async (req, res) => {
 // ─── /jobs/<category> or /jobs/<slug>-<uuid> ─────────────────
 router.get("/jobs/:slug", async (req, res) => {
   const slug = String(req.params.slug);
-  const category = seo.CATEGORIES[slug];
+  const categorySlug = slug.toLowerCase();
+  const category = seo.CATEGORIES[categorySlug];
   if (category) {
     try {
-      return sendListing(res, await categoryListing(slug, 1));
+      if (slug !== categorySlug) return res.redirect(301, `/jobs/${categorySlug}`);
+      return sendListing(res, await categoryListing(categorySlug, 1));
     } catch (err) {
       return fail(res, err, "category");
     }
