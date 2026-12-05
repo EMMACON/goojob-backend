@@ -73,6 +73,13 @@ test("remote jobs get TELECOMMUTE and an applicant location", () => {
   assert.equal(london.jobLocation.address.addressLocality, "London");
   assert.equal(london.jobLocation.address.addressCountry, "GB");
   assert.equal(london.applicantLocationRequirements.name, "United Kingdom");
+  const california = seo.jobPostingSchema(job({ remote: true, location: "Remote, California" }));
+  assert.equal(california.applicantLocationRequirements["@type"], "AdministrativeArea");
+  assert.equal(california.applicantLocationRequirements.name, "California");
+  assert.equal(california.jobLocation, undefined);
+  const cityOnly = seo.jobPostingSchema(job({ remote: true, location: "Remote, London" }));
+  assert.equal(cityOnly.applicantLocationRequirements["@type"], "Country");
+  assert.equal(cityOnly.applicantLocationRequirements.name, "United Kingdom");
 });
 
 test("hostile job text cannot break out of HTML or JSON-LD", () => {
@@ -327,6 +334,16 @@ test("routes: 200 job page, 301 to canonical slug, 410 for removed or stale jobs
       }
       res = await fetch(`${base}/companies/nobody`);
       assert.equal(res.status, 404);
+
+      res = await fetch(`${base}/jobs/ENGINEERING`, { redirect: "manual" });
+      assert.equal(res.status, 301);
+      assert.equal(res.headers.get("location"), "/jobs/engineering");
+      res = await fetch(`${base}/jobs/engineering?utm_source=google&utm_medium=organic`, { redirect: "manual" });
+      assert.equal(res.status, 301);
+      assert.equal(res.headers.get("location"), "/jobs/engineering");
+      res = await fetch(`${base}/jobs/engineering/`, { redirect: "manual" });
+      assert.equal(res.status, 301);
+      assert.equal(res.headers.get("location"), "/jobs/engineering");
 
       res = await fetch(`${base}/jobs/engineering/page/1`, { redirect: "manual" });
       assert.equal(res.status, 301);

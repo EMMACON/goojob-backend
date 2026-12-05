@@ -70,6 +70,7 @@ const COUNTRY_ALIASES = {
   "ivory coast": "Côte d'Ivoire",
   russia: "Russia",
   vietnam: "Vietnam",
+  "viet nam": "Vietnam",
   turkey: "Turkey",
   tanzania: "Tanzania",
 };

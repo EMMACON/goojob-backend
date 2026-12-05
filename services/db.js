@@ -161,14 +161,36 @@ async function upsertJobs(jobs) {
   return res.data;
 }
 
+const jobByIdCache = new Map();
+const JOB_BY_ID_TTL = 10 * 60 * 1000;
+
+function rememberJob(id, job) {
+  if (!job) return;
+  const key = String(id).toLowerCase();
+  if (jobByIdCache.has(key)) jobByIdCache.delete(key);
+  jobByIdCache.set(key, { at: Date.now(), job });
+  if (jobByIdCache.size > 2000) jobByIdCache.delete(jobByIdCache.keys().next().value);
+}
+
 async function getJobById(id) {
-  const safeId = encodeURIComponent(String(id).slice(0, 64));
-  const res = await axios.get(`${REST}/jobs?id=eq.${safeId}&select=*`, {
-    headers,
-    timeout: 8000,
-  });
-  const job = res.data[0] || null;
-  return job ? normalizeJob(job) : null;
+  const rawId = String(id).slice(0, 64);
+  const key = rawId.toLowerCase();
+  const hit = jobByIdCache.get(key);
+  if (hit && Date.now() - hit.at < JOB_BY_ID_TTL) return hit.job;
+  try {
+    const res = await axios.get(`${REST}/jobs?id=eq.${encodeURIComponent(rawId)}&select=*`, {
+      headers,
+      timeout: 12000,
+    });
+    const job = res.data[0] ? normalizeJob(res.data[0]) : null;
+    rememberJob(key, job);
+    return job;
+  } catch (err) {
+    if (hit) return hit.job;
+    const indexed = lookupIndexedJob(key);
+    if (indexed) return indexed;
+    throw err;
+  }
 }
 
 async function getFeaturedJobs(limit = 10) {
@@ -268,6 +290,13 @@ async function loadSeoIndex() {
   return rows
     .filter((job) => job.id && job.title && isUserFacingUrl(job.apply_url) && isFresh(job))
     .map((job) => normalizeJob(job));
+}
+
+function lookupIndexedJob(id) {
+  const rows = seoIndexCache.value;
+  if (!rows) return null;
+  const key = String(id).toLowerCase();
+  return rows.find((job) => String(job.id).toLowerCase() === key) || null;
 }
 
 async function getSeoIndex() {

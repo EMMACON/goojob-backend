@@ -229,16 +229,16 @@ function jobPostingSchema(job) {
   const salary = baseSalaryFor(`${job.title || ""}\n${job.description || ""}`);
   if (salary) schema.baseSalary = salary;
 
-  const located = postalAddress(job.location);
+  const located = postalAddress(job.location, { company: job.company });
   const address = located?.address;
-  const hasCity = Boolean(address?.addressLocality || address?.streetAddress);
+  const hasCity = Boolean(address?.addressLocality);
   if (job.remote) {
     schema.jobLocationType = "TELECOMMUTE";
-    if (located?.countryName) {
-      schema.applicantLocationRequirements = { "@type": "Country", name: located.countryName };
-    }
+    const requirements = located?.requirements || [];
+    if (requirements.length === 1) schema.applicantLocationRequirements = requirements[0];
+    else if (requirements.length > 1) schema.applicantLocationRequirements = requirements;
     if (hasCity) schema.jobLocation = { "@type": "Place", address };
-  } else if (address) {
+  } else if (address && (hasCity || address.addressCountry || address.addressRegion)) {
     schema.jobLocation = { "@type": "Place", address };
   }
   return schema;
