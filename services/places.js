@@ -72,6 +72,7 @@ const COUNTRY_ALIASES = {
   vietnam: "Vietnam",
   "viet nam": "Vietnam",
   turkey: "Turkey",
+  turkiye: "Turkey",
   tanzania: "Tanzania",
 };
 
@@ -126,6 +127,11 @@ const CITY_LIST = [
   ["boston", "Boston", "United States"],
   ["austin", "Austin", "United States"],
   ["denver", "Denver", "United States"],
+  ["orlando", "Orlando", "United States"],
+  ["tampa", "Tampa", "United States"],
+  ["akron", "Akron", "United States"],
+  ["st louis", "St. Louis", "United States"],
+  ["st. louis", "St. Louis", "United States"],
   ["houston", "Houston", "United States"],
   ["dallas", "Dallas", "United States"],
   ["atlanta", "Atlanta", "United States"],

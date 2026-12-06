@@ -80,6 +80,46 @@ test("remote jobs get TELECOMMUTE and an applicant location", () => {
   const cityOnly = seo.jobPostingSchema(job({ remote: true, location: "Remote, London" }));
   assert.equal(cityOnly.applicantLocationRequirements["@type"], "Country");
   assert.equal(cityOnly.applicantLocationRequirements.name, "United Kingdom");
+  assert.equal(cityOnly.jobLocation.address.addressLocality, "London");
+  const remoteUs = seo.jobPostingSchema(job({ remote: true, location: "Remote-US" }));
+  assert.equal(remoteUs.jobLocationType, "TELECOMMUTE");
+  assert.equal(remoteUs.applicantLocationRequirements["@type"], "Country");
+  assert.equal(remoteUs.applicantLocationRequirements.name, "United States");
+  assert.equal(remoteUs.jobLocation, undefined);
+  const latam = seo.jobPostingSchema(job({ remote: true, location: "LATAM" }));
+  assert.equal(latam.applicantLocationRequirements.name, "Latin America");
+  assert.equal(latam.jobLocation, undefined);
+});
+
+test("on-site jobs keep a Place even when the city is not known", () => {
+  const campus = seo.jobPostingSchema(job({
+    company: "Cleveland Clinic",
+    location: "Cleveland Clinic Main Campus",
+    remote: false,
+  }));
+  assert.equal(campus.jobLocation["@type"], "Place");
+  assert.equal(campus.jobLocation.name, "Cleveland Clinic Main Campus");
+  assert.equal(campus.jobLocation.address["@type"], "PostalAddress");
+  assert.equal(campus.jobLocation.address.streetAddress, "Cleveland Clinic Main Campus");
+  assert.equal(campus.jobLocation.address.addressLocality, undefined);
+  assert.equal(campus.jobLocation.address.addressCountry, undefined);
+
+  const weston = seo.jobPostingSchema(job({ company: "Cleveland Clinic", location: "Florida Weston Hospital" }));
+  assert.equal(weston.jobLocation.address.addressLocality, undefined);
+  assert.equal(weston.jobLocation.address.addressRegion, "FL");
+  assert.equal(weston.jobLocation.address.addressCountry, "US");
+  assert.equal(weston.jobLocation.address.streetAddress, "Florida Weston Hospital");
+
+  const banner = seo.jobPostingSchema(job({ company: "Banner Health", location: "BUMC Phoenix (1111 E McDowell Rd)" }));
+  assert.equal(banner.jobLocation.address.addressLocality, "Phoenix");
+  assert.equal(banner.jobLocation.address.streetAddress, "1111 E McDowell Rd");
+  assert.equal(banner.jobLocation.address.addressCountry, "US");
+  assert.equal(banner.jobLocation.name, "BUMC Phoenix (1111 E McDowell Rd)");
+
+  const country = seo.jobPostingSchema(job({ location: "United States", remote: false }));
+  assert.equal(country.jobLocation.address.addressCountry, "US");
+  assert.equal(country.jobLocation.address.streetAddress, undefined);
+  assert.equal(country.jobLocation.address.addressLocality, undefined);
 });
 
 test("hostile job text cannot break out of HTML or JSON-LD", () => {

@@ -158,6 +158,9 @@ function countryFrom(part) {
     return { code: "GB", name: "United Kingdom" };
   }
   if (key === "uae" || key === "united arab emirates") return { code: "AE", name: "United Arab Emirates" };
+  if (/^[a-z]{2}$/.test(key) && !US_STATES.has(key) && !CA_PROVINCES.has(key) && COUNTRY_BY_CODE[key]) {
+    return { code: key.toUpperCase(), name: COUNTRY_BY_CODE[key] };
+  }
   const place = lookupPlace(part);
   if (place?.kind === "country" && place.code) {
     const code = place.code.toUpperCase();
@@ -212,6 +215,41 @@ function decodeLocation(value) {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+function loosenRemote(text) {
+  return String(text)
+    .replace(/\b(remote|remotely|wfh|work from home)\s*[-–—/]+\s*/gi, "$1, ")
+    .replace(/\s*[-–—/]+\s*(remote|remotely|wfh)\b/gi, ", $1");
+}
+
+const STATE_NAMES = Object.keys(US_STATE_NAME).sort((a, b) => b.length - a.length);
+
+function stateInText(text) {
+  const hay = ` ${fold(text)} `;
+  for (const name of STATE_NAMES) {
+    if (name === "georgia") continue;
+    if (hay.includes(` ${name} `)) return US_STATE_NAME[name];
+  }
+  return "";
+}
+
+function leadingStateCode(text) {
+  const match = String(text || "").match(/^([A-Z]{2})(?:\s|$)/);
+  return match ? usStateCode(match[1]) : "";
+}
+
+function streetInside(text) {
+  const match = String(text || "").match(/\b\d{1,6}\s+[A-Za-z0-9.'’\- ]{2,40}?\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|way|court|ct|plaza|square)\b\.?/i);
+  return match ? match[0].replace(/\s+/g, " ").trim() : "";
+}
+
+const BROAD_REGIONS = {
+  latam: "Latin America",
+  "latin america": "Latin America",
+  emea: "EMEA",
+  apac: "APAC",
+  "asia pacific": "Asia Pacific",
+};
 
 function knownCity(text) {
   const hay = ` ${fold(text)} `;
@@ -293,8 +331,17 @@ function embeddedState(part) {
   return null;
 }
 
+function isoCountrySuffix(text) {
+  const match = String(text || "").match(/^(.*\S)\s+([A-Za-z]{2})$/);
+  if (!match) return null;
+  const code = match[2].toLowerCase();
+  if (US_STATES.has(code) || CA_PROVINCES.has(code) || !COUNTRY_BY_CODE[code]) return null;
+  return { head: match[1], country: { code: code.toUpperCase(), name: COUNTRY_BY_CODE[code] } };
+}
+
 function locationParts(location) {
-  const taken = takePostal(decodeLocation(location));
+  const decoded = loosenRemote(decodeLocation(location));
+  const taken = takePostal(decoded);
   const withoutParen = taken.rest.replace(/\(([^)]*)\)/g, " ").replace(/\s+/g, " ").trim();
   const extras = [...taken.rest.matchAll(/\(([^)]*)\)/g)].map((match) => match[1].trim()).filter(Boolean);
   const normalized = withoutParen.replace(/\s[-–—]\s/g, ", ");
@@ -303,8 +350,12 @@ function locationParts(location) {
     const stateHit = embeddedState(normalized);
     if (stateHit) pieces = [stateHit.city, stateHit.region];
     else {
-      const suffix = countryAtEnd(normalized);
-      if (suffix && suffix.words < normalized.split(/\s+/).length) {
+      const iso = isoCountrySuffix(normalized);
+      const suffix = iso ? null : countryAtEnd(normalized);
+      if (iso) {
+        const city = cityFromHead(iso.head, iso.country);
+        pieces = city ? [city, iso.country.name] : [iso.head, iso.country.name];
+      } else if (suffix && suffix.words < normalized.split(/\s+/).length) {
         const head = normalized.split(/\s+/).slice(0, -suffix.words).join(" ");
         const city = cityFromHead(head, suffix.country);
         pieces = city ? [city, suffix.phrase] : [suffix.phrase];
@@ -319,7 +370,7 @@ function locationParts(location) {
       return stateHit ? [stateHit.city, stateHit.region] : [part];
     });
   }
-  return { postal: taken.code, parts: [...pieces, ...extras] };
+  return { postal: taken.code, parts: [...pieces, ...extras], raw: decoded };
 }
 
 function rememberCountry(countries, country) {
@@ -327,30 +378,57 @@ function rememberCountry(countries, country) {
   if (!countries.some((item) => item.code === country.code)) countries.push(country);
 }
 
+function applyState(code, region, regionName, countries) {
+  if (!code) return { region, regionName };
+  const name = US_NAME_BY_CODE[code] || CA_NAME_BY_CODE[code] || code;
+  const nextRegion = region || code;
+  const nextName = regionName || name;
+  if (US_NAME_BY_CODE[code]) rememberCountry(countries, { code: "US", name: "United States" });
+  if (CA_NAME_BY_CODE[code]) rememberCountry(countries, { code: "CA", name: "Canada" });
+  return { region: nextRegion, regionName: nextName };
+}
+
 function postalAddress(location, options = {}) {
   const company = fold(options.company || "");
-  const { postal, parts } = locationParts(location);
+  const parsed = locationParts(location);
+  let { postal, parts } = parsed;
+  const raw = parsed.raw || "";
   let street = "";
   let region = "";
   let regionName = "";
   const countries = [];
   const cityTokens = [];
   const deferred = [];
+  let broadRegion = "";
 
   for (const part of parts) {
     if (!part || REMOTE_ONLY.test(part)) continue;
     if (company && fold(part) === company && lookupPlace(part)?.kind !== "city") continue;
-    if (FACILITY.test(part)) {
+    if (!broadRegion && BROAD_REGIONS[fold(part)]) broadRegion = BROAD_REGIONS[fold(part)];
+    const embedded = knownCity(part);
+    if (embedded && fold(part) !== fold(embedded.city)) {
+      cityTokens.push({ name: embedded.city, country: embedded.country, known: true });
+    }
+    const namedState = stateInText(part);
+    const leadState = leadingStateCode(part);
+    if (namedState || leadState) {
+      const applied = applyState(leadState || namedState, region, regionName, countries);
+      region = applied.region;
+      regionName = applied.regionName;
+    }
+    if (FACILITY.test(part) || (embedded && fold(part) !== fold(embedded.city))) {
       const trail = part.match(/\b([A-Z]{2})$/);
       const state = trail && usStateCode(trail[1]);
       if (state) {
-        region = region || state;
-        regionName = regionName || US_NAME_BY_CODE[state] || state;
-        rememberCountry(countries, { code: "US", name: "United States" });
+        const applied = applyState(state, region, regionName, countries);
+        region = applied.region;
+        regionName = applied.regionName;
       }
+      const innerStreet = streetInside(part);
+      if (innerStreet && !street) street = innerStreet;
       continue;
     }
-    const streetHit = streetOf(part);
+    const streetHit = streetOf(part) || streetInside(part);
     if (streetHit && !street) {
       street = streetHit;
       continue;
@@ -424,15 +502,22 @@ function postalAddress(location, options = {}) {
   }
 
   const country = countries[countries.length - 1] || null;
+  let postalCode = postal;
+  if (!postalCode && country?.code === "AU") {
+    const match = raw.match(/\b(\d{4})\b/);
+    if (match) postalCode = match[1];
+  }
   const address = { "@type": "PostalAddress" };
-  if (street && (chosen || country || region)) address.streetAddress = street;
+  if (street) address.streetAddress = street;
   if (chosen) address.addressLocality = chosen.name;
-  if (region && (chosen || country)) address.addressRegion = region;
-  if (postal && (chosen || country || region)) address.postalCode = postal;
+  if (region && (chosen || country || street)) address.addressRegion = region;
+  if (postalCode && (chosen || country || region || street)) address.postalCode = postalCode;
   if (country?.code) address.addressCountry = country.code;
 
   const requirements = [];
-  if (regionName && (US_NAME_BY_CODE[region] || CA_NAME_BY_CODE[region])) {
+  if (broadRegion && !countries.length && !(regionName && (US_NAME_BY_CODE[region] || CA_NAME_BY_CODE[region]))) {
+    requirements.push({ "@type": "AdministrativeArea", name: broadRegion });
+  } else if (regionName && (US_NAME_BY_CODE[region] || CA_NAME_BY_CODE[region])) {
     requirements.push({ "@type": "AdministrativeArea", name: regionName });
   } else {
     for (const item of countries) requirements.push({ "@type": "Country", name: item.name });
@@ -445,8 +530,33 @@ function postalAddress(location, options = {}) {
   };
 }
 
+const PLACEHOLDER = /^(unknown|n\/a|na|tbd|not specified|-+|none)$/i;
+
+function jobLocationFor(job = {}) {
+  const raw = decodeLocation(job.location);
+  const located = raw ? postalAddress(raw, { company: job.company }) : null;
+  const address = { "@type": "PostalAddress" };
+  if (located?.address) {
+    for (const [key, value] of Object.entries(located.address)) {
+      if (key !== "@type" && value) address[key] = value;
+    }
+  }
+  const bareRemote = REMOTE_ONLY.test(raw);
+  const countryOnly = Boolean(address.addressCountry) && !address.addressLocality && !address.addressRegion && !address.streetAddress && !address.postalCode;
+  const requirementOnly = !address.addressLocality && !address.streetAddress && !address.addressCountry && !address.addressRegion && Boolean(located?.requirements?.length);
+  if (!job.remote && !address.addressLocality && !address.streetAddress && raw && !PLACEHOLDER.test(raw) && !bareRemote && !countryOnly && !requirementOnly) {
+    address.streetAddress = raw;
+  }
+  const useful = Boolean(address.addressLocality || address.streetAddress || address.addressCountry || address.addressRegion || address.postalCode);
+  if (!useful) return { place: null, located };
+  const place = { "@type": "Place", address };
+  if (raw && !bareRemote && !countryOnly) place.name = raw;
+  return { place, located };
+}
+
 module.exports = {
   employmentTypeFor,
   baseSalaryFor,
   postalAddress,
+  jobLocationFor,
 };

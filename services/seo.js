@@ -6,7 +6,7 @@
 //
 // Everything in this file is pure (no network) so it can be tested.
 // ─────────────────────────────────────────────────────────────
-const { employmentTypeFor, baseSalaryFor, postalAddress } = require("./job-posting");
+const { employmentTypeFor, baseSalaryFor, postalAddress, jobLocationFor } = require("./job-posting");
 const { lookupPlace, fold, citiesInCountry } = require("./places");
 const { MAX_JOB_AGE_DAYS, rankJobs, parseSearchQuery, isFresh } = require("./search");
 
@@ -229,17 +229,19 @@ function jobPostingSchema(job) {
   const salary = baseSalaryFor(`${job.title || ""}\n${job.description || ""}`);
   if (salary) schema.baseSalary = salary;
 
-  const located = postalAddress(job.location, { company: job.company });
-  const address = located?.address;
-  const hasCity = Boolean(address?.addressLocality);
+  const { place, located } = jobLocationFor(job);
+  const physical = Boolean(place?.address?.addressLocality || place?.address?.streetAddress);
   if (job.remote) {
     schema.jobLocationType = "TELECOMMUTE";
     const requirements = located?.requirements || [];
     if (requirements.length === 1) schema.applicantLocationRequirements = requirements[0];
     else if (requirements.length > 1) schema.applicantLocationRequirements = requirements;
-    if (hasCity) schema.jobLocation = { "@type": "Place", address };
-  } else if (address && (hasCity || address.addressCountry || address.addressRegion)) {
-    schema.jobLocation = { "@type": "Place", address };
+    // A remote listing keeps applicantLocationRequirements for the country or
+    // region the source named. jobLocation is added only when that source also
+    // names a place (a city or a street), not for the bare word "Remote".
+    if (physical) schema.jobLocation = place;
+  } else if (place) {
+    schema.jobLocation = place;
   }
   return schema;
 }
