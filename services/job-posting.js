@@ -1,7 +1,7 @@
 // JobPosting fields Google asks for, filled only from data the source
 // actually gave us. Unknown pieces are left off. Nothing here is guessed
 // from a company name or a default city.
-const { COUNTRY_BY_CODE, US_STATES, CA_PROVINCES, lookupPlace, fold, CITIES } = require("./places");
+const { COUNTRY_BY_CODE, US_STATES, CA_PROVINCES, lookupPlace, fold, CITIES, countryPhrases } = require("./places");
 const { normalizeEmploymentType } = require("./normalize");
 
 const REMOTE_ONLY = /^(remote|remotely|wfh|work from home|working from home|anywhere|worldwide|distributed|home[ -]?based|fully remote)$/i;
@@ -554,9 +554,128 @@ function jobLocationFor(job = {}) {
   return { place, located };
 }
 
+function rememberUnique(list, item, keyFn) {
+  const key = keyFn(item);
+  if (!key || list.some((entry) => keyFn(entry) === key)) return;
+  list.push(item);
+}
+
+function applicantRequirements(location) {
+  const raw = decodeLocation(location).replace(/\s*[-–—/]+\s*/g, ", ");
+  if (!raw || REMOTE_ONLY.test(raw)) return [];
+  const countries = [];
+  const areas = [];
+  const addCountry = (country) => {
+    if (!country?.code || !country.name) return;
+    rememberUnique(countries, { "@type": "Country", name: country.name }, (item) => item.name);
+  };
+  const addArea = (name) => {
+    const value = String(name || "").trim();
+    if (!value) return;
+    rememberUnique(areas, { "@type": "AdministrativeArea", name: value }, (item) => item.name);
+  };
+  const hay = ` ${fold(raw)} `;
+  let usSignal = false;
+
+  for (const name of STATE_NAMES) {
+    if (name === "georgia") continue;
+    if (!hay.includes(` ${name} `)) continue;
+    addArea(name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()));
+    addCountry({ code: "US", name: "United States" });
+    usSignal = true;
+  }
+  for (const [name, code] of Object.entries(CA_PROVINCE_NAME)) {
+    if (!hay.includes(` ${name} `)) continue;
+    addArea(name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()));
+    addCountry({ code: "CA", name: "Canada" });
+  }
+  for (const phrase of countryPhrases()) {
+    if (!hay.includes(` ${phrase.key} `)) continue;
+    if (phrase.key === "georgia" && usSignal) {
+      addArea("Georgia");
+      addCountry({ code: "US", name: "United States" });
+      continue;
+    }
+    if (phrase.key === "georgia") {
+      addCountry({ code: "GE", name: "Georgia" });
+      continue;
+    }
+    addCountry({ code: phrase.code, name: phrase.name });
+  }
+
+  const parts = raw.split(/[,;|·•]|\s+-\s+|\s+or\s+|\s+and\s+|\//i).map((part) => part.replace(/[()]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
+  for (const part of parts) {
+    if (!part || REMOTE_ONLY.test(part) || /^(location|only|hybrid|anywhere|worldwide)$/i.test(part)) continue;
+    const state = usStateCode(part);
+    if (state) {
+      addArea(US_NAME_BY_CODE[state] || state);
+      addCountry({ code: "US", name: "United States" });
+      usSignal = true;
+      continue;
+    }
+    const province = caProvince(part);
+    if (province && /^[A-Z]{2}$/.test(province)) {
+      addArea(CA_NAME_BY_CODE[province] || province);
+      addCountry({ code: "CA", name: "Canada" });
+      continue;
+    }
+    const namedState = US_STATE_NAME[fold(part)];
+    if (namedState && fold(part) !== "georgia") {
+      addArea(US_NAME_BY_CODE[namedState] || part);
+      addCountry({ code: "US", name: "United States" });
+      usSignal = true;
+      continue;
+    }
+    const country = countryFrom(part);
+    if (country && fold(part) !== "georgia") addCountry(country);
+  }
+  for (const match of raw.matchAll(/\b([A-Z]{2})\b/g)) {
+    const code = match[1];
+    if (code === "US" || code === "UK") {
+      addCountry(countryFrom(code));
+      if (code === "US") usSignal = true;
+      continue;
+    }
+    const state = usStateCode(code);
+    if (state) {
+      addArea(US_NAME_BY_CODE[state] || state);
+      addCountry({ code: "US", name: "United States" });
+      usSignal = true;
+      continue;
+    }
+    const province = caProvince(code);
+    if (province && /^[A-Z]{2}$/.test(province)) {
+      addArea(CA_NAME_BY_CODE[province] || province);
+      addCountry({ code: "CA", name: "Canada" });
+    }
+  }
+  if (/\bgeorgia\b/i.test(raw)) {
+    if (usSignal) {
+      addArea("Georgia");
+      addCountry({ code: "US", name: "United States" });
+    } else if (!countries.some((item) => item.name === "Georgia")) {
+      addCountry({ code: "GE", name: "Georgia" });
+    }
+  }
+  if (!countries.length) {
+    const city = knownCity(raw);
+    if (city?.country) addCountry(countryFrom(city.country));
+  }
+  if (!countries.length && !areas.length) {
+    if (hay.includes(" latin america ") || /\blatam\b/i.test(raw)) addArea("Latin America");
+    else if (/\bemea\b/i.test(raw)) addArea("EMEA");
+    else if (/\bapac\b/i.test(raw) || hay.includes(" asia pacific ")) addArea("APAC");
+    else if (/\beurope\b/i.test(raw)) addArea("Europe");
+  } else if (hay.includes(" latin america ") || /\blatam\b/i.test(raw)) {
+    if (!countries.length) addArea("Latin America");
+  }
+  return [...countries, ...areas];
+}
+
 module.exports = {
   employmentTypeFor,
   baseSalaryFor,
   postalAddress,
   jobLocationFor,
+  applicantRequirements,
 };

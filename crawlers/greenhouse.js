@@ -73,6 +73,19 @@ async function getGreenhouseCompanySlugs() {
   }
 }
 
+function greenhouseLocation(job) {
+  const name = String(job.location?.name || "").trim();
+  const extras = [];
+  for (const office of job.offices || []) {
+    const loc = String(office.location || office.name || "").trim();
+    if (!loc) continue;
+    const blob = `${name} ${extras.join(" ")}`.toLowerCase();
+    if (blob.includes(loc.toLowerCase())) continue;
+    extras.push(loc);
+  }
+  return [name, ...extras].filter(Boolean).join(", ");
+}
+
 // Crawl one company via the JSON API (clean + direct links)
 async function crawlGreenhouseBoard(slug) {
   const apiUrl = `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs?content=true`;
@@ -81,7 +94,7 @@ async function crawlGreenhouseBoard(slug) {
     return { ok: status === 404, missing: status === 404, jobs: [] };
   }
   const jobs = data.jobs.map((j) => {
-    const loc = j.location?.name || "";
+    const loc = greenhouseLocation(j);
     const remote = /remote|anywhere|work from home|distributed/i.test(`${j.title} ${loc}`);
     return {
       external_id: `greenhouse_${slug}_${j.id}`,
@@ -151,4 +164,5 @@ module.exports = {
   getGreenhouseCompanySlugs,
   verifiedGreenhouseSlugs,
   PRIORITY_BOARDS,
+  greenhouseLocation,
 };

@@ -60,11 +60,15 @@ test("job page has one h1, canonical, direct Apply link and valid JobPosting", (
   assert.equal(crumbs["@type"], "BreadcrumbList");
 });
 
-test("remote jobs get TELECOMMUTE and an applicant location", () => {
-  const posting = seo.jobPostingSchema(job({ remote: true, location: "Remote" }));
-  assert.equal(posting.jobLocationType, "TELECOMMUTE");
-  assert.equal(posting.applicantLocationRequirements, undefined);
-  assert.equal(posting.jobLocation, undefined);
+test("remote jobs get a country or region, or no JobPosting at all", () => {
+  assert.equal(seo.jobPostingSchema(job({ remote: true, location: "Remote" })), null);
+  assert.equal(seo.jobPostingSchema(job({ remote: true, location: "Remote", description: "This role is based in France." })), null);
+  const bare = seo.renderJobPage(job({ remote: true, location: "Remote" }));
+  assert.equal(bare.includes("JobPosting"), false);
+  assert.equal(bare.includes("noindex"), false);
+  assert.match(bare, /<h1>/);
+  assert.equal(bare.match(/<h1\b/g).length, 1);
+
   const uk = seo.jobPostingSchema(job({ remote: true, location: "Remote, United Kingdom" }));
   assert.equal(uk.jobLocationType, "TELECOMMUTE");
   assert.equal(uk.applicantLocationRequirements.name, "United Kingdom");
@@ -74,21 +78,53 @@ test("remote jobs get TELECOMMUTE and an applicant location", () => {
   assert.equal(london.jobLocation.address.addressCountry, "GB");
   assert.equal(london.applicantLocationRequirements.name, "United Kingdom");
   const california = seo.jobPostingSchema(job({ remote: true, location: "Remote, California" }));
-  assert.equal(california.applicantLocationRequirements["@type"], "AdministrativeArea");
-  assert.equal(california.applicantLocationRequirements.name, "California");
+  assert.deepEqual(california.applicantLocationRequirements, [
+    { "@type": "Country", name: "United States" },
+    { "@type": "AdministrativeArea", name: "California" },
+  ]);
   assert.equal(california.jobLocation, undefined);
+  const arizona = seo.jobPostingSchema(job({ remote: true, company: "Banner Health", location: "Remote Arizona" }));
+  assert.deepEqual(arizona.applicantLocationRequirements, [
+    { "@type": "Country", name: "United States" },
+    { "@type": "AdministrativeArea", name: "Arizona" },
+  ]);
+  assert.equal(arizona.jobLocation, undefined);
   const cityOnly = seo.jobPostingSchema(job({ remote: true, location: "Remote, London" }));
   assert.equal(cityOnly.applicantLocationRequirements["@type"], "Country");
   assert.equal(cityOnly.applicantLocationRequirements.name, "United Kingdom");
   assert.equal(cityOnly.jobLocation.address.addressLocality, "London");
-  const remoteUs = seo.jobPostingSchema(job({ remote: true, location: "Remote-US" }));
-  assert.equal(remoteUs.jobLocationType, "TELECOMMUTE");
-  assert.equal(remoteUs.applicantLocationRequirements["@type"], "Country");
-  assert.equal(remoteUs.applicantLocationRequirements.name, "United States");
-  assert.equal(remoteUs.jobLocation, undefined);
+  for (const location of ["Remote-US", "Remote - USA", "US Remote", "United States - Remote", "United States (Remote)"]) {
+    const posting = seo.jobPostingSchema(job({ remote: true, location }));
+    const reqs = [].concat(posting.applicantLocationRequirements);
+    assert.ok(reqs.some((item) => item["@type"] === "Country" && item.name === "United States"), location);
+  }
+  const both = seo.jobPostingSchema(job({ remote: true, location: "Remote, United States, Canada" }));
+  assert.deepEqual(both.applicantLocationRequirements.map((item) => item.name).sort(), ["Canada", "United States"]);
   const latam = seo.jobPostingSchema(job({ remote: true, location: "LATAM" }));
   assert.equal(latam.applicantLocationRequirements.name, "Latin America");
   assert.equal(latam.jobLocation, undefined);
+  const hybrid = seo.jobPostingSchema(job({ remote: true, location: "New York, NY or Remote" }));
+  assert.equal(hybrid.jobLocation.address.addressLocality, "New York");
+  assert.ok([].concat(hybrid.applicantLocationRequirements).some((item) => item.name === "United States"));
+});
+
+test("importers keep a remote job's country", () => {
+  const { greenhouseLocation } = require("../crawlers/greenhouse");
+  const { workableLocation } = require("../crawlers/workable");
+  assert.equal(
+    greenhouseLocation({
+      location: { name: "Remote" },
+      offices: [{ name: "US Remote", location: "United States" }],
+    }),
+    "Remote, United States"
+  );
+  assert.equal(
+    workableLocation({
+      remote: true,
+      locations: [{ country: "Canada", region: "Ontario" }, { country: "United States" }],
+    }),
+    "Ontario, Canada, United States"
+  );
 });
 
 test("on-site jobs keep a Place even when the city is not known", () => {

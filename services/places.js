@@ -318,6 +318,18 @@ function matchesPlace(location, wanted) {
   return false;
 }
 
+function countryPhrases() {
+  const list = [];
+  const seen = new Set();
+  for (const [key, country] of COUNTRY_BY_NAME) {
+    if (!country?.code || key.length < 4 || seen.has(key)) continue;
+    seen.add(key);
+    list.push({ key, code: String(country.code).toUpperCase(), name: country.name });
+  }
+  list.sort((a, b) => b.key.length - a.key.length);
+  return list;
+}
+
 module.exports = {
   COUNTRY_BY_CODE,
   US_STATES,
@@ -330,4 +342,5 @@ module.exports = {
   matchesPlace,
   citiesInCountry,
   locationHasPlace,
+  countryPhrases,
 };

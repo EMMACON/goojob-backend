@@ -6,7 +6,7 @@
 //
 // Everything in this file is pure (no network) so it can be tested.
 // ─────────────────────────────────────────────────────────────
-const { employmentTypeFor, baseSalaryFor, postalAddress, jobLocationFor } = require("./job-posting");
+const { employmentTypeFor, baseSalaryFor, postalAddress, jobLocationFor, applicantRequirements } = require("./job-posting");
 const { lookupPlace, fold, citiesInCountry } = require("./places");
 const { MAX_JOB_AGE_DAYS, rankJobs, parseSearchQuery, isFresh } = require("./search");
 
@@ -229,20 +229,22 @@ function jobPostingSchema(job) {
   const salary = baseSalaryFor(`${job.title || ""}\n${job.description || ""}`);
   if (salary) schema.baseSalary = salary;
 
-  const { place, located } = jobLocationFor(job);
-  const physical = Boolean(place?.address?.addressLocality || place?.address?.streetAddress);
   if (job.remote) {
+    const requirements = applicantRequirements(job.location);
+    // A remote job with no country or region would be invalid JobPosting data.
+    // The HTML page is still rendered; only the JobPosting block is left out.
+    if (!requirements.length) return null;
     schema.jobLocationType = "TELECOMMUTE";
-    const requirements = located?.requirements || [];
-    if (requirements.length === 1) schema.applicantLocationRequirements = requirements[0];
-    else if (requirements.length > 1) schema.applicantLocationRequirements = requirements;
-    // A remote listing keeps applicantLocationRequirements for the country or
-    // region the source named. jobLocation is added only when that source also
-    // names a place (a city or a street), not for the bare word "Remote".
-    if (physical) schema.jobLocation = place;
-  } else if (place) {
-    schema.jobLocation = place;
+    schema.applicantLocationRequirements = requirements.length === 1 ? requirements[0] : requirements;
+    const { place } = jobLocationFor(job);
+    const locality = place?.address?.addressLocality || "";
+    const street = place?.address?.streetAddress || "";
+    if ((locality && !/^remote\b/i.test(locality)) || street) schema.jobLocation = place;
+    return schema;
   }
+
+  const { place } = jobLocationFor(job);
+  if (place) schema.jobLocation = place;
   return schema;
 }
 
@@ -540,7 +542,12 @@ function renderJobPage(job, { related = [], similar = [], now = Date.now() } = {
   </main>`;
 
   return pageHtml({
-    head: { title, description, canonical, jsonLd: [jobPostingSchema(job), breadcrumbSchema(crumbs)] },
+    head: {
+      title,
+      description,
+      canonical,
+      jsonLd: [jobPostingSchema(job), breadcrumbSchema(crumbs)].filter(Boolean),
+    },
     body,
   });
 }
