@@ -53,8 +53,9 @@ async function crawlSmartRecruitersCompany(slug) {
 
     return data.content.map((p) => {
       const city = p.location?.city || "";
-      const country = p.location?.country || "";
-      const loc = [city, country].filter(Boolean).join(", ");
+      const region = p.location?.region || "";
+      const country = p.location?.country || p.location?.countryCode || "";
+      const loc = [city, region, country].filter(Boolean).join(", ");
       const remote = !!p.location?.remote || /remote/i.test(p.name || "");
       // IMPORTANT: p.ref is the API endpoint (returns raw JSON) — never
       // send users there. Use the human-facing posting page instead.

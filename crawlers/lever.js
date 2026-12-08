@@ -181,8 +181,12 @@ async function discoverNewLeverCompanies() {
 // ─── Helpers ─────────────────────────────────────────────────
 
 function extractLocation(job) {
-  if (job.workplaceType === "remote") return "Remote";
-  const loc = job.categories?.location;
+  const loc = String(job.categories?.location || "").trim();
+  if (job.workplaceType === "remote") {
+    if (!loc || /^remote$/i.test(loc)) return "Remote";
+    if (/remote/i.test(loc)) return loc;
+    return `Remote, ${loc}`;
+  }
   if (loc) return loc;
   if (job.workplaceType === "hybrid") return "Hybrid";
   return "Unknown";
@@ -227,4 +231,4 @@ function hashColor(str) {
   return colors[Math.abs(hash)];
 }
 
-module.exports = { runLeverCrawler, crawlLeverCompany, discoverNewLeverCompanies, LEVER_COMPANIES };
+module.exports = { runLeverCrawler, crawlLeverCompany, discoverNewLeverCompanies, LEVER_COMPANIES, extractLocation };

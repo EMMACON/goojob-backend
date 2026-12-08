@@ -133,6 +133,40 @@ test("postal address keeps only pieces present in the location", () => {
   assert.equal(tbilisi.address.addressLocality, "Tbilisi");
   assert.equal(tbilisi.address.addressCountry, "GE");
   assert.equal(tbilisi.address.addressRegion, undefined);
+
+  const weston = postalAddress("Florida Weston Hospital");
+  assert.equal(weston.address.addressLocality, undefined);
+  assert.equal(weston.address.addressRegion, "FL");
+  assert.equal(weston.address.addressCountry, "US");
+
+  const phoenix = postalAddress("BUMC Phoenix (1111 E McDowell Rd)");
+  assert.equal(phoenix.address.addressLocality, "Phoenix");
+  assert.equal(phoenix.address.addressRegion, undefined);
+  assert.equal(phoenix.address.addressCountry, "US");
+  assert.equal(phoenix.address.streetAddress, "1111 E McDowell Rd");
+
+  const surfers = postalAddress("8 Esplanade 4217 Surfers Paradise Au");
+  assert.equal(surfers.address.addressLocality, undefined);
+  assert.equal(surfers.address.addressCountry, "AU");
+  assert.equal(surfers.address.postalCode, "4217");
+
+  const remoteUs = postalAddress("Remote-US");
+  assert.equal(remoteUs.address.addressCountry, "US");
+  assert.equal(remoteUs.address.addressLocality, undefined);
+  assert.equal(remoteUs.requirements[0].name, "United States");
+
+  const turkiye = postalAddress("Türkiye");
+  assert.equal(turkiye.address.addressCountry, "TR");
+  assert.equal(turkiye.address.addressLocality, undefined);
+
+  const stLouis = postalAddress("Mercy Hospital St Louis");
+  assert.equal(stLouis.address.addressLocality, "St. Louis");
+  assert.equal(stLouis.address.addressCountry, "US");
+
+  const latam = postalAddress("LATAM");
+  assert.equal(latam.address, null);
+  assert.equal(latam.requirements[0]["@type"], "AdministrativeArea");
+  assert.equal(latam.requirements[0].name, "Latin America");
 });
 
 test("JobPosting sample uses real salary, type, and address and keeps the employer apply link", () => {

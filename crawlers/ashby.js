@@ -127,9 +127,20 @@ async function runAshbyCrawler({ slugs = ASHBY_COMPANIES, onProgress } = {}) {
 // ─── Helpers ─────────────────────────────────────────────────
 
 function extractAshbyLocation(job) {
-  if (!job.isRemote && !job.locationIds?.length) return "Unknown";
-  if (job.isRemote) return "Remote";
-  return job.location || "Unknown";
+  const postal = job.address?.postalAddress || {};
+  const bits = [postal.addressLocality, postal.addressRegion, postal.addressCountry]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+  const named = String(job.location || "").trim();
+  const extra = bits.filter((bit) => !named.toLowerCase().includes(bit.toLowerCase()));
+  const place = [named, ...extra].filter(Boolean).join(", ");
+  if (job.isRemote) {
+    if (!place || /^remote$/i.test(place)) return "Remote";
+    if (/remote/i.test(place)) return place;
+    return `Remote, ${place}`;
+  }
+  if (!place && !job.locationIds?.length) return "Unknown";
+  return place || "Unknown";
 }
 
 function isAshbyRemote(job) {
@@ -158,4 +169,4 @@ function hashColor(str) {
   return colors[Math.abs(hash)];
 }
 
-module.exports = { runAshbyCrawler, crawlAshbyCompany, ASHBY_COMPANIES };
+module.exports = { runAshbyCrawler, crawlAshbyCompany, ASHBY_COMPANIES, extractAshbyLocation };
