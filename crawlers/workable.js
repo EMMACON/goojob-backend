@@ -45,6 +45,16 @@ const WORKABLE_COMPANIES = [
 /**
  * Crawl a single Workable company via their public widget API
  */
+function workableLocation(job) {
+  const places = Array.isArray(job.locations) && job.locations.length ? job.locations : [job];
+  const parts = [];
+  for (const place of places) {
+    const bit = [place.city, place.state || place.region, place.country].filter(Boolean).join(", ");
+    if (bit && !parts.some((item) => item.toLowerCase() === bit.toLowerCase())) parts.push(bit);
+  }
+  return parts.join(", ");
+}
+
 async function crawlWorkableCompany(slug) {
   const apiUrl = `https://apply.workable.com/api/v1/widget/accounts/${slug}?details=true`;
   try {
@@ -58,14 +68,14 @@ async function crawlWorkableCompany(slug) {
     const companyName = data.name || slug;
 
     const jobs = data.jobs.map((j) => {
-      // Direct link to the specific job application page
       const applyUrl = j.url || `https://apply.workable.com/${slug}/j/${j.shortcode}/`;
+      const location = workableLocation(j);
       return {
         external_id: `workable_${slug}_${j.shortcode}`,
         title: j.title || "",
         company: companyName,
-        location: [j.city, j.state, j.country].filter(Boolean).join(", ") || "",
-        remote: !!j.remote || /remote/i.test(j.title || ""),
+        location,
+        remote: !!j.remote || /remote/i.test(`${j.title || ""} ${location}`),
         type: j.employment_type || "",
         description: j.description || "",
         apply_url: applyUrl,
@@ -104,4 +114,4 @@ async function runWorkableCrawler({ slugs = WORKABLE_COMPANIES, onProgress } = {
   return { totalJobs, companiesProcessed };
 }
 
-module.exports = { runWorkableCrawler, crawlWorkableCompany, WORKABLE_COMPANIES };
+module.exports = { runWorkableCrawler, crawlWorkableCompany, WORKABLE_COMPANIES, workableLocation };
