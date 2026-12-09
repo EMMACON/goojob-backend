@@ -305,8 +305,11 @@ function headHtml({ title, description, canonical, robots, jsonLd = [], prev = "
 <html lang="en">
 <head>
 <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${GTM_ID}');</script>
-<script async src="https://www.googletagmanager.com/gtag/js?id=${ADS_ID}"></script>
-<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${ADS_ID}');</script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}
+gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'denied',region:['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE','IS','LI','NO','GB','CH']});
+gtag('consent','default',{ad_storage:'granted',ad_user_data:'granted',ad_personalization:'granted',analytics_storage:'granted'});
+try{var c=localStorage.getItem('goojob-consent');if(c==='granted'||c==='denied')gtag('consent','update',{ad_storage:c,ad_user_data:c,ad_personalization:c,analytics_storage:c});}catch(e){}
+</script>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="google-site-verification" content="BKYqMyh3-O3IZlsIpA8CF4z8tSMgYmYdBW2cPzC1q80" />
@@ -369,7 +372,7 @@ function footerHtml() {
 const APPLY_SCRIPT = `<script>
 document.addEventListener('click',function(e){
   var a=e.target.closest&&e.target.closest('a[data-apply]');if(!a)return;
-  try{if(typeof gtag==='function')gtag('event','apply_click',{job_title:a.getAttribute('data-title')||'',company:a.getAttribute('data-company')||''});}catch(_){}
+  try{if(typeof gtag==='function'){gtag('event','apply_click',{job_title:a.getAttribute('data-title')||'',company:a.getAttribute('data-company')||''});gtag('event','conversion',{send_to:'${ADS_ID}/ITDhCJrIy74dEOWThqJF'});}}catch(_){}
   var id=a.getAttribute('data-apply');
   if(id){try{fetch('${PUBLIC_API_URL}/api/jobs/'+encodeURIComponent(id)+'/click',{method:'POST',keepalive:true});}catch(_){}}
 });
@@ -405,7 +408,7 @@ function applyAttrs(job) {
 function jobCardHtml(job) {
   const apply = safeUrl(job.apply_url);
   const applyLink = apply
-    ? `<a class="latest-apply" href="${esc(apply)}" target="_blank" rel="noopener nofollow" ${applyAttrs(job)} aria-label="Apply to ${esc(job.title)} at ${esc(job.company)}">Apply</a>`
+    ? `<a class="latest-apply" href="${esc(apply)}" target="_blank" rel="noopener nofollow" ${applyAttrs(job)} aria-label="Apply on ${esc(job.company || "the company")}'s site">Apply on ${esc(job.company || "the company")}'s site</a>`
     : "";
   return `<div class="latest-card">
     <a class="latest-card-main" href="${esc(jobPath(job))}">
@@ -531,10 +534,10 @@ function renderJobPage(job, { related = [], similar = [], now = Date.now() } = {
     <h1>${esc(job.title)}</h1>
     <p class="job-meta">${cPath ? `<a href="${esc(cPath)}">${esc(job.company)}</a>` : esc(job.company)}${where ? ` · ${esc(where)}` : ""}${job.type ? ` · ${esc(job.type)}` : ""}</p>
     <p class="job-posted-line">${esc(timeAgo(job.posted_at, now))}</p>
-    ${apply ? `<a class="apply-big" href="${esc(apply)}" target="_blank" rel="noopener nofollow" ${applyAttrs(job)}>Apply on ${esc(host || "company site")}</a>
+    ${apply ? `<a class="apply-big" href="${esc(apply)}" target="_blank" rel="noopener nofollow" ${applyAttrs(job)}>Apply on ${esc(job.company || "the company")}'s site</a>
     <p class="apply-note">Apply opens the official posting for this role on ${esc(job.company)}'s site. Goojob doesn't take applications.</p>` : ""}
     ${desc ? `<div class="job-desc">${esc(desc)}</div>` : ""}
-    ${apply && desc ? `<a class="apply-big" href="${esc(apply)}" target="_blank" rel="noopener nofollow" ${applyAttrs(job)}>Apply</a>` : ""}
+    ${apply && desc ? `<a class="apply-big" href="${esc(apply)}" target="_blank" rel="noopener nofollow" ${applyAttrs(job)}>Apply on ${esc(job.company || "the company")}'s site</a>` : ""}
     ${contextLinks.length ? `<section class="seo-section"><h2>More like this</h2>${linkChips(contextLinks)}</section>` : ""}
     ${relatedHtml}
     ${similarHtml}
@@ -613,7 +616,7 @@ function renderListingPage({ path, h1, title, intro, jobs, total, searchHref, re
     ${crumbsHtml(crumbs)}
     <h1>${esc(pageH1)}</h1>
     <p class="seo-lede">${esc(intro)} ${esc(countLine)}</p>
-    ${shown.length ? `<div class="latest-list">${shown.map(jobCardHtml).join("")}</div>` : ""}
+    ${shown.length ? `<section class="seo-section"><h2>Open roles</h2><div class="latest-list">${shown.map(jobCardHtml).join("")}</div></section>` : ""}
     ${paginationHtml(path, current, total)}
     ${searchHref && total > shown.length ? `<a class="more-link" href="${esc(searchHref)}">See all ${total.toLocaleString("en-US")} →</a>` : ""}
     ${related

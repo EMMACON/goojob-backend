@@ -1,6 +1,6 @@
 require("dotenv").config();
 const express = require("express");
-const cors = require("cors");
+const { isAllowedOrigin } = require("./services/origins");
 const rateLimit = require("express-rate-limit");
 const cron = require("node-cron");
 const jobsRouter = require("./routes/jobs");
@@ -9,32 +9,27 @@ const adminRouter = require("./routes/admin");
 const seoRouter = require("./routes/seo");
 const { runQuickCrawl, runFullCrawl, noteBootCrawl } = require("./crawlers/index");
 const { getJobCount, getSeoIndex } = require("./services/db");
-const { publishNewJobs } = require("./services/indexing");
+const { probeApplyLinks } = require("./services/link-probe");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+app.disable("x-powered-by");
 
 // Railway/Vercel sit behind a proxy — needed for correct client IPs (rate limiting)
 app.set("trust proxy", 1);
 
 // ─── CORS — actually enforce the allowed list ─────────────────
-const allowedOrigins = [
-  "https://goojob.io",
-  "https://www.goojob.io",
-  "http://localhost:5173",
-];
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+  next();
+});
 app.use(cors({
-  origin: function (origin, callback) {
-    // allow non-browser tools (curl, server-to-server) that send no origin
-    if (!origin) return callback(null, true);
-    if (
-      allowedOrigins.includes(origin) ||
-      origin.endsWith(".vercel.app") ||
-      (process.env.FRONTEND_URL && origin === process.env.FRONTEND_URL)
-    ) {
-      return callback(null, true);
-    }
-    return callback(new Error("Not allowed by CORS"));
+  origin(origin, callback) {
+    if (isAllowedOrigin(origin)) return callback(null, true);
+    return callback(null, false);
   },
 }));
 
@@ -63,6 +58,13 @@ app.use("/api/crawler", rateLimit({
 // ─── Routes ───────────────────────────────────────────────────
 app.use("/api/jobs", jobsRouter);
 app.use("/api/crawler", crawlerRouter);
+app.use("/api/admin", rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many admin requests." },
+}));
 app.use("/api/admin", adminRouter);
 // Crawlable HTML pages + sitemaps, proxied from www.goojob.io by Vercel.
 app.use(seoRouter);
@@ -91,8 +93,13 @@ function warmSeoIndex() {
 setTimeout(warmSeoIndex, 5000);
 setInterval(warmSeoIndex, 20 * 60 * 1000);
 
-// Announce new job pages to Google (only if the Indexing API is configured).
 cron.schedule("30 */6 * * *", () => {
+  console.log("[CRON] Checking apply links");
+  probeApplyLinks({ limit: 40 }).catch((err) => console.error("[CRON] links", err.message));
+});
+
+// Announce new job pages to Google (only if the Indexing API is configured).
+cron.schedule("45 */6 * * *", () => {
   getSeoIndex()
     .then((index) => publishNewJobs(index))
     .then((result) => console.log("[CRON] indexing", JSON.stringify(result)))

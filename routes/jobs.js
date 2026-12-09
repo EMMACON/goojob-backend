@@ -1,10 +1,21 @@
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const router = express.Router();
 const { searchJobs, getJobById, getFeaturedJobs, getRecentJobs, getJobCount, logClick } = require("../services/db");
 const { parseSearchQuery, hasSearchIntent } = require("../services/search");
+const { shouldCountClick } = require("../services/click-log");
 
 // ─── Tuning ───────────────────────────────────────────────────
 const PAGE_SIZE = 25;
+const QUERY_MAX = 100;
+
+const clickLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many clicks." },
+});
 
 /**
  * GET /api/jobs/search
@@ -58,7 +69,9 @@ const PAGE_SIZE = 25;
 router.get("/search", async (req, res) => {
   const started = Date.now();
   try {
-    const { q = "", location = "", type = "", remote, page = 1 } = req.query;
+    const q = String(req.query.q || "").slice(0, QUERY_MAX);
+    const location = String(req.query.location || "").slice(0, QUERY_MAX);
+    const { type = "", remote, page = 1 } = req.query;
     const parsed = parseSearchQuery({ q, location, type, remote });
 
     if (!hasSearchIntent(parsed)) {
@@ -179,13 +192,17 @@ router.get("/:id", async (req, res) => {
 /**
  * POST /api/jobs/:id/click
  */
-router.post("/:id/click", async (req, res) => {
+router.post("/:id/click", clickLimiter, async (req, res) => {
   try {
-    const id = String(req.params.id);
-    if (!/^(adzuna_|remotive_|remoteok_|arbeitnow_)/.test(id)) {
-      const userIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
-      await logClick(req.params.id, userIp);
+    const id = String(req.params.id || "");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      return res.status(404).json({ error: "Job not found" });
     }
+    const job = await getJobById(id);
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+    if (!shouldCountClick(ip, id)) return res.json({ ok: true, duplicate: true });
+    await logClick(id, ip);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: "Could not log click." });
