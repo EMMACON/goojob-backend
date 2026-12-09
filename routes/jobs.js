@@ -4,6 +4,7 @@ const router = express.Router();
 const { searchJobs, getJobById, getFeaturedJobs, getRecentJobs, getJobCount, logClick } = require("../services/db");
 const { parseSearchQuery, hasSearchIntent } = require("../services/search");
 const { shouldCountClick } = require("../services/click-log");
+const { sponsoredFor } = require("../services/sponsored");
 
 // ─── Tuning ───────────────────────────────────────────────────
 const PAGE_SIZE = 25;
@@ -44,7 +45,13 @@ const clickLimiter = rateLimit({
  *
  * Response (existing fields kept; new fields are additive):
  *   jobs, total, page, pageSize, hasMore, directCount, aggregatorCount,
- *   upgradedCount, source, parsed, indexSize, freshCount, truncated
+ *   upgradedCount, source, parsed, indexSize, freshCount, truncated,
+ *   sponsored
+ *
+ * sponsored is a separate, labelled list of paid partner jobs (page 1
+ * only, at most SPONSORED_LIMIT). It is empty unless SPONSORED_ENABLED.
+ * Those jobs are never mixed into `jobs`, and their url is the partner's
+ * tracking link, not a direct employer link.
  *
  * indexSize / freshCount also live at GET /api/jobs/count.
  * aggregatorCount and upgradedCount stay in the payload for older clients.
@@ -66,6 +73,15 @@ const clickLimiter = rateLimit({
  * GET /api/jobs/:id
  * POST /api/jobs/:id/click
  */
+function safeSponsored(parsed) {
+  try {
+    return sponsoredFor(parsed);
+  } catch (err) {
+    console.error("[sponsored] match failed:", err.message);
+    return [];
+  }
+}
+
 router.get("/search", async (req, res) => {
   const started = Date.now();
   try {
@@ -115,6 +131,7 @@ router.get("/search", async (req, res) => {
       indexSize: count ? count.total : null,
       freshCount: count ? count.fresh : null,
       truncated: Boolean(direct.truncated),
+      sponsored: pageNum === 1 ? safeSponsored(direct.parsed || parsed) : [],
     });
   } catch (err) {
     console.error("[/search]", err.message);

@@ -3,6 +3,7 @@ const router = express.Router();
 const { upsertJobs, getRecentJobs } = require("../services/db");
 const axios = require("axios");
 const { keysMatch } = require("../services/admin-key");
+const { sponsoredStatus } = require("../services/sponsored");
 
 // ─────────────────────────────────────────────────────────────
 // ADMIN ROUTES — add curated jobs straight from a hidden web page.
@@ -26,6 +27,11 @@ function requireAdmin(req, res, next) {
   }
   next();
 }
+
+// GET /api/admin/sponsored — is the partner feed on, loaded, and healthy?
+router.get("/sponsored", requireAdmin, (req, res) => {
+  res.json(sponsoredStatus());
+});
 
 function makeId(url) {
   return "manual_" + String(url).replace(/[^a-zA-Z0-9]/g, "").slice(-48);
