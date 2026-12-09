@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const { upsertJobs, getRecentJobs } = require("../services/db");
 const axios = require("axios");
+const { keysMatch } = require("../services/admin-key");
 
 // ─────────────────────────────────────────────────────────────
 // ADMIN ROUTES — add curated jobs straight from a hidden web page.
@@ -20,8 +21,7 @@ const sbHeaders = {
 
 // Middleware: require the admin key
 function requireAdmin(req, res, next) {
-  const key = req.headers["x-admin-key"];
-  if (!key || key !== process.env.ADMIN_KEY) {
+  if (!keysMatch(req.headers["x-admin-key"], process.env.ADMIN_KEY)) {
     return res.status(401).json({ error: "Unauthorized" });
   }
   next();

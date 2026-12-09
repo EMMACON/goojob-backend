@@ -202,6 +202,24 @@ async function getFeaturedJobs(limit = 10) {
   return (res.data || []).map((job) => normalizeJob(job));
 }
 
+async function deleteJobsByIds(ids) {
+  const unique = [...new Set((ids || []).filter((id) => /^[0-9a-f-]{36}$/i.test(String(id))))];
+  let removed = 0;
+  for (let i = 0; i < unique.length; i += 20) {
+    const chunk = unique.slice(i, i + 20);
+    await axios.delete(`${REST}/jobs?id=in.(${chunk.join(",")})`, {
+      headers: { ...headers, Prefer: "return=minimal" },
+      timeout: 20000,
+    });
+    removed += chunk.length;
+  }
+  if (removed) {
+    recentCache.value = null;
+    seoIndexCache.value = null;
+  }
+  return removed;
+}
+
 async function logClick(jobId, userIp) {
   try {
     await axios.post(
@@ -397,6 +415,7 @@ module.exports = {
   getRecentJobs,
   getJobCount,
   getSeoIndex,
+  deleteJobsByIds,
   logClick,
   listJobsByPrefix,
   getPostedAtMap,

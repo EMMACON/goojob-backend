@@ -87,9 +87,9 @@ function parseSearchQuery({ q, query, location = "", type = "", remote } = {}) {
 
   let typeFilter = normalizeEmploymentType(type) || "";
   let hybrid = false;
-  let loc = String(location || "").trim();
+  let loc = String(location || "").trim().slice(0, 100);
 
-  let text = fold(q ?? query ?? "");
+  let text = fold(String(q ?? query ?? "").slice(0, 100));
 
   for (const [phrase, kind] of INTENT_PHRASES) {
     if (text.includes(phrase)) {
