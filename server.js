@@ -1,5 +1,6 @@
 require("dotenv").config();
 const express = require("express");
+const cors = require("cors");
 const { isAllowedOrigin } = require("./services/origins");
 const rateLimit = require("express-rate-limit");
 const cron = require("node-cron");
@@ -10,6 +11,7 @@ const seoRouter = require("./routes/seo");
 const { runQuickCrawl, runFullCrawl, noteBootCrawl } = require("./crawlers/index");
 const { getJobCount, getSeoIndex } = require("./services/db");
 const { probeApplyLinks } = require("./services/link-probe");
+const { publishNewJobs } = require("./services/indexing");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
