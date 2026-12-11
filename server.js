@@ -12,6 +12,7 @@ const { runQuickCrawl, runFullCrawl, noteBootCrawl } = require("./crawlers/index
 const { getJobCount, getSeoIndex } = require("./services/db");
 const { probeApplyLinks } = require("./services/link-probe");
 const { publishNewJobs } = require("./services/indexing");
+const { refreshFeed } = require("./services/sponsored");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -108,11 +109,17 @@ cron.schedule("45 */6 * * *", () => {
     .catch((err) => console.error("[CRON] indexing", err.message));
 });
 
+// Sponsored partner feed (off unless SPONSORED_ENABLED=true).
+cron.schedule("*/30 * * * *", () => {
+  refreshFeed().catch((err) => console.error("[CRON] sponsored", err.message));
+});
+
 // ─── Start ────────────────────────────────────────────────────
 app.listen(PORT, () => {
   console.log(`✅ Goojob running on port ${PORT}`);
   // Warm the index-size cache so the first search doesn't wait on a count.
   getJobCount().catch(() => {});
+  refreshFeed().catch(() => {});
   if (process.env.CRAWL_ON_BOOT !== "false") {
     noteBootCrawl();
     setTimeout(() => {
