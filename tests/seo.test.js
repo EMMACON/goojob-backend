@@ -78,16 +78,11 @@ test("remote jobs get a country or region, or no JobPosting at all", () => {
   assert.equal(london.jobLocation.address.addressCountry, "GB");
   assert.equal(london.applicantLocationRequirements.name, "United Kingdom");
   const california = seo.jobPostingSchema(job({ remote: true, location: "Remote, California" }));
-  assert.deepEqual(california.applicantLocationRequirements, [
-    { "@type": "Country", name: "United States" },
-    { "@type": "AdministrativeArea", name: "California" },
-  ]);
+  assert.deepEqual(california.applicantLocationRequirements, { "@type": "Country", name: "United States" });
   assert.equal(california.jobLocation, undefined);
   const arizona = seo.jobPostingSchema(job({ remote: true, company: "Banner Health", location: "Remote Arizona" }));
-  assert.deepEqual(arizona.applicantLocationRequirements, [
-    { "@type": "Country", name: "United States" },
-    { "@type": "AdministrativeArea", name: "Arizona" },
-  ]);
+  assert.deepEqual(arizona.applicantLocationRequirements, { "@type": "Country", name: "United States" });
+  assert.equal(JSON.stringify(arizona).includes("AdministrativeArea"), false);
   assert.equal(arizona.jobLocation, undefined);
   const cityOnly = seo.jobPostingSchema(job({ remote: true, location: "Remote, London" }));
   assert.equal(cityOnly.applicantLocationRequirements["@type"], "Country");
@@ -99,10 +94,16 @@ test("remote jobs get a country or region, or no JobPosting at all", () => {
     assert.ok(reqs.some((item) => item["@type"] === "Country" && item.name === "United States"), location);
   }
   const both = seo.jobPostingSchema(job({ remote: true, location: "Remote, United States, Canada" }));
+  assert.deepEqual(both.applicantLocationRequirements.map((item) => item["@type"]), ["Country", "Country"]);
   assert.deepEqual(both.applicantLocationRequirements.map((item) => item.name).sort(), ["Canada", "United States"]);
-  const latam = seo.jobPostingSchema(job({ remote: true, location: "LATAM" }));
-  assert.equal(latam.applicantLocationRequirements.name, "Latin America");
-  assert.equal(latam.jobLocation, undefined);
+  for (const location of ["LATAM", "EMEA", "Europe", "Remote - APAC"]) {
+    const posting = seo.jobPostingSchema(job({ remote: true, location }));
+    assert.equal(posting, null, location);
+    const html = seo.renderJobPage(job({ remote: true, location }));
+    assert.equal(html.includes("JobPosting"), false, location);
+    assert.equal(html.includes("noindex"), false, location);
+    assert.match(html, /<h1>/);
+  }
   const hybrid = seo.jobPostingSchema(job({ remote: true, location: "New York, NY or Remote" }));
   assert.equal(hybrid.jobLocation.address.addressLocality, "New York");
   assert.ok([].concat(hybrid.applicantLocationRequirements).some((item) => item.name === "United States"));

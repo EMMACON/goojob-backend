@@ -564,15 +564,9 @@ function applicantRequirements(location) {
   const raw = decodeLocation(location).replace(/\s*[-–—/]+\s*/g, ", ");
   if (!raw || REMOTE_ONLY.test(raw)) return [];
   const countries = [];
-  const areas = [];
   const addCountry = (country) => {
     if (!country?.code || !country.name) return;
     rememberUnique(countries, { "@type": "Country", name: country.name }, (item) => item.name);
-  };
-  const addArea = (name) => {
-    const value = String(name || "").trim();
-    if (!value) return;
-    rememberUnique(areas, { "@type": "AdministrativeArea", name: value }, (item) => item.name);
   };
   const hay = ` ${fold(raw)} `;
   let usSignal = false;
@@ -580,19 +574,16 @@ function applicantRequirements(location) {
   for (const name of STATE_NAMES) {
     if (name === "georgia") continue;
     if (!hay.includes(` ${name} `)) continue;
-    addArea(name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()));
     addCountry({ code: "US", name: "United States" });
     usSignal = true;
   }
   for (const [name, code] of Object.entries(CA_PROVINCE_NAME)) {
     if (!hay.includes(` ${name} `)) continue;
-    addArea(name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()));
     addCountry({ code: "CA", name: "Canada" });
   }
   for (const phrase of countryPhrases()) {
     if (!hay.includes(` ${phrase.key} `)) continue;
     if (phrase.key === "georgia" && usSignal) {
-      addArea("Georgia");
       addCountry({ code: "US", name: "United States" });
       continue;
     }
@@ -608,20 +599,17 @@ function applicantRequirements(location) {
     if (!part || REMOTE_ONLY.test(part) || /^(location|only|hybrid|anywhere|worldwide)$/i.test(part)) continue;
     const state = usStateCode(part);
     if (state) {
-      addArea(US_NAME_BY_CODE[state] || state);
       addCountry({ code: "US", name: "United States" });
       usSignal = true;
       continue;
     }
     const province = caProvince(part);
     if (province && /^[A-Z]{2}$/.test(province)) {
-      addArea(CA_NAME_BY_CODE[province] || province);
       addCountry({ code: "CA", name: "Canada" });
       continue;
     }
     const namedState = US_STATE_NAME[fold(part)];
     if (namedState && fold(part) !== "georgia") {
-      addArea(US_NAME_BY_CODE[namedState] || part);
       addCountry({ code: "US", name: "United States" });
       usSignal = true;
       continue;
@@ -638,20 +626,17 @@ function applicantRequirements(location) {
     }
     const state = usStateCode(code);
     if (state) {
-      addArea(US_NAME_BY_CODE[state] || state);
       addCountry({ code: "US", name: "United States" });
       usSignal = true;
       continue;
     }
     const province = caProvince(code);
     if (province && /^[A-Z]{2}$/.test(province)) {
-      addArea(CA_NAME_BY_CODE[province] || province);
       addCountry({ code: "CA", name: "Canada" });
     }
   }
   if (/\bgeorgia\b/i.test(raw)) {
     if (usSignal) {
-      addArea("Georgia");
       addCountry({ code: "US", name: "United States" });
     } else if (!countries.some((item) => item.name === "Georgia")) {
       addCountry({ code: "GE", name: "Georgia" });
@@ -661,15 +646,9 @@ function applicantRequirements(location) {
     const city = knownCity(raw);
     if (city?.country) addCountry(countryFrom(city.country));
   }
-  if (!countries.length && !areas.length) {
-    if (hay.includes(" latin america ") || /\blatam\b/i.test(raw)) addArea("Latin America");
-    else if (/\bemea\b/i.test(raw)) addArea("EMEA");
-    else if (/\bapac\b/i.test(raw) || hay.includes(" asia pacific ")) addArea("APAC");
-    else if (/\beurope\b/i.test(raw)) addArea("Europe");
-  } else if (hay.includes(" latin america ") || /\blatam\b/i.test(raw)) {
-    if (!countries.length) addArea("Latin America");
-  }
-  return [...countries, ...areas];
+  // LATAM, EMEA, Europe, and APAC name a region, not a country. Google only
+  // accepts Country here, and guessing the member countries would be invented data.
+  return countries;
 }
 
 module.exports = {

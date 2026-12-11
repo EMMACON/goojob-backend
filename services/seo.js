@@ -231,7 +231,7 @@ function jobPostingSchema(job) {
 
   if (job.remote) {
     const requirements = applicantRequirements(job.location);
-    // A remote job with no country or region would be invalid JobPosting data.
+    // A remote job with no country would be invalid JobPosting data.
     // The HTML page is still rendered; only the JobPosting block is left out.
     if (!requirements.length) return null;
     schema.jobLocationType = "TELECOMMUTE";
