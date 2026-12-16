@@ -274,7 +274,7 @@ const EXTRA_CSS = `
 .job-meta a{color:#111;font-weight:600}
 .job-posted-line{font-size:13px;color:var(--muted,#595959);margin-bottom:18px}
 .job-desc{font-size:15.5px;line-height:1.65;color:#2b2b2b;margin:18px 0 22px;white-space:pre-line}
-.apply-big{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 28px;border-radius:999px;background:#111;color:#fff;font-weight:700;text-decoration:none;font-size:16px}
+.apply-big{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;max-width:100%;min-height:48px;padding:12px 28px;border-radius:999px;background:#111;color:#fff;font-weight:700;text-decoration:none;font-size:16px;white-space:normal;text-align:center;overflow-wrap:anywhere}
 .apply-big:hover{opacity:.9}
 .apply-note{font-size:13px;color:var(--muted,#595959);margin-top:10px}
 .seo-section{margin-top:36px}
@@ -283,12 +283,12 @@ const EXTRA_CSS = `
 .seo-links a{display:inline-block;padding:8px 14px;border:1.5px solid #e0e0da;border-radius:999px;font-size:14px;color:#333;text-decoration:none;background:#fff}
 .seo-links a:hover{border-color:#111;color:#111}
 .latest-list{display:flex;flex-direction:column;gap:10px}
-.latest-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:#fff;border:1px solid #ecece6;border-radius:14px}
-.latest-card-main{flex:1;min-width:0;text-decoration:none;color:inherit}
+.latest-card{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:14px 18px;background:#fff;border:1px solid #ecece6;border-radius:14px}
+.latest-card-main{min-width:0;max-width:100%;text-decoration:none;color:inherit}
 .latest-card-main:hover .latest-title{text-decoration:underline}
-.latest-title{font-size:15px;font-weight:600;color:#1a1a1a}
-.latest-company{font-size:13px;color:var(--muted,#595959);margin-top:2px}
-.latest-apply{font-size:13px;font-weight:600;color:#14632a;flex-shrink:0;text-decoration:none}
+.latest-title{font-size:15px;font-weight:600;color:#1a1a1a;overflow-wrap:break-word}
+.latest-company{font-size:13px;color:var(--muted,#595959);margin-top:2px;overflow-wrap:break-word}
+.latest-apply{align-self:flex-start;max-width:100%;overflow-wrap:anywhere;font-size:13px;font-weight:600;color:#14632a;text-decoration:none}
 .more-link{display:inline-block;margin-top:16px;font-weight:600;color:#111}
 .page-nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .page-nav a,.page-nav span{display:inline-flex;align-items:center;min-height:36px;padding:4px 10px;border:1px solid #e0e0da;border-radius:999px;text-decoration:none;color:#111;font-size:13px;background:#fff}
