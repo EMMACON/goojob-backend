@@ -37,6 +37,36 @@ test("job URLs are readable, stable and round-trip to the id", () => {
   assert.equal(seo.jobPath(job({ title: "!!!", company: "" })), `/jobs/${ID}`);
 });
 
+test("similar job cards put Apply under the title and still open the employer site", () => {
+  const html = seo.renderJobPage(
+    job({
+      title: "Sales Consultant – Fokus Private Krankenversicherung (m/w/d)",
+      company: "Clark Germany GmbH",
+      remote: true,
+      location: "",
+    }),
+    {
+      similar: [
+        job({
+          id: "319584cf-f04c-416c-9b09-a0f4a4565e1d",
+          title: "Sales Consultant – Fokus Private Krankenversicherung (m/w/d)",
+          company: "Clark Germany GmbH",
+          remote: true,
+          location: "",
+          apply_url: "https://clark.jobs.personio.de/job/2938175",
+        }),
+      ],
+    }
+  );
+  assert.match(html, /\.latest-card\{[^}]*flex-direction:column/);
+  assert.equal(/\.latest-apply\{[^}]*flex-shrink:0/.test(html), false);
+  assert.match(html, /\.latest-apply\{[^}]*max-width:100%/);
+  assert.match(html, /\.apply-big\{[^}]*max-width:100%/);
+  assert.ok(html.includes('href="https://clark.jobs.personio.de/job/2938175"'));
+  assert.ok(html.includes("Apply on Clark Germany GmbH's site"));
+  assert.ok(html.includes("Sales Consultant – Fokus Private Krankenversicherung (m/w/d)"));
+});
+
 test("job page has one h1, canonical, direct Apply link and valid JobPosting", () => {
   const html = seo.renderJobPage(job());
   assert.equal(html.match(/<h1\b/g).length, 1);
