@@ -173,6 +173,85 @@ function plainText(text) {
     .trim();
 }
 
+// Search results usually show about 60 characters of a title. Keep the
+// job title and company, and drop the location and brand suffix first.
+const TITLE_MAX = 60;
+
+function oneLine(value) {
+  return String(value ?? "").replace(/\s+/g, " ").trim();
+}
+
+function clipWords(text, max) {
+  const value = oneLine(text);
+  if (value.length <= max) return value;
+  const cut = value.slice(0, max + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space >= max * 0.5 ? cut.slice(0, space) : value.slice(0, max)).replace(/[\s,;:\-–—|]+$/, "").trim();
+}
+
+const TITLE_MIN = 30;
+
+function jobSeoTitle(job, where) {
+  const role = oneLine(job.title);
+  const company = oneLine(job.company);
+  const loc = oneLine(where);
+  const withCompany = company ? `${role} at ${company}` : role;
+  const candidates = [];
+  if (loc) candidates.push(`${withCompany} — ${loc} | Goojob`);
+  candidates.push(`${withCompany} | Goojob`);
+  candidates.push(withCompany);
+  let title = candidates.find((candidate) => candidate.length <= TITLE_MAX) || "";
+  if (!title) {
+    // The role and company together are too long: shorten the role, keep the company.
+    const suffix = company ? ` at ${company}` : "";
+    if (suffix && suffix.length <= TITLE_MAX - 15) title = `${clipWords(role, TITLE_MAX - suffix.length)}${suffix}`;
+    else title = clipWords(role, TITLE_MAX);
+  }
+  if (title.length < TITLE_MIN) {
+    // Very short titles: add the location, or a short call to apply, when it fits.
+    const base = title.replace(/\s*\|\s*Goojob$/, "");
+    const longer = [
+      loc ? `${base} — ${loc} | Goojob` : "",
+      `${base} — Apply on the Company Site | Goojob`,
+      `${base} — Apply on the Company Site`,
+    ].filter(Boolean);
+    title = longer.find((candidate) => candidate.length >= TITLE_MIN && candidate.length <= TITLE_MAX) || title;
+  }
+  return title;
+}
+
+// Landing, place and company titles. Page 2+ always keeps its page number
+// so paginated titles stay distinct.
+function listingSeoTitle(title, page = 1) {
+  const base = oneLine(title);
+  const suffix = page > 1 ? ` — Page ${page}` : "";
+  const fits = (value) => value.length + suffix.length <= TITLE_MAX;
+  // Drop the marketing clause between the em dash and "| Goojob".
+  const shorter = base.replace(/\s+—\s+[^|]*?(?=\s*\|\s*Goojob$)/, "");
+  const noBrand = shorter.replace(/\s*\|\s*Goojob$/, "");
+  let result;
+  if (fits(base)) result = `${base}${suffix}`;
+  else if (fits(shorter)) result = `${shorter}${suffix}`;
+  else if (fits(noBrand)) result = `${noBrand}${suffix}`;
+  else result = `${clipWords(noBrand, TITLE_MAX - suffix.length)}${suffix}`;
+  if (result.length < TITLE_MIN) {
+    const fuller = `${noBrand} — Apply Direct${suffix}`;
+    if (fuller.length <= TITLE_MAX) result = fuller;
+  }
+  return result;
+}
+
+function jobSeoDescription(job, where) {
+  const role = oneLine(job.title);
+  const company = oneLine(job.company);
+  const loc = oneLine(where).replace(/\s*·\s*/g, ", ");
+  const lead = `${role}${company ? ` at ${company}` : ""}${loc ? ` in ${loc}` : ""}.`;
+  const body = plainText(job.description);
+  if (!body) return truncate(`${lead} Apply directly on ${company ? `${company}'s` : "the company's"} own posting.`, 155);
+  if (body.toLowerCase().startsWith(lead.toLowerCase().slice(0, -1))) return truncate(body, 155);
+  return truncate(`${lead} ${body}`, 155);
+}
+
 function truncate(text, max) {
   const value = plainText(text);
   if (value.length <= max) return value;
@@ -500,12 +579,8 @@ function renderJobPage(job, { related = [], similar = [], now = Date.now() } = {
   const where = [job.location, job.remote && !/remote/i.test(job.location || "") ? "Remote" : ""]
     .filter(Boolean)
     .join(" · ");
-  const title = `${job.title} at ${job.company}${where ? ` — ${where}` : ""} | Goojob`;
-  const description = truncate(
-    plainText(job.description) ||
-      `${job.title} at ${job.company}${where ? ` in ${where}` : ""}. Apply directly on ${job.company}'s own posting.`,
-    155
-  );
+  const title = jobSeoTitle(job, where);
+  const description = jobSeoDescription(job, where);
   const cPath = companyPath(job.company);
   const crumbs = [
     { name: "Home", path: "/" },
@@ -594,9 +669,10 @@ function renderListingPage({ path, h1, title, intro, jobs, total, searchHref, re
   const countLine = total
     ? `${total.toLocaleString("en-US")} open ${total === 1 ? "role" : "roles"} right now, updated several times a day.`
     : "No open roles right now. New postings are added several times a day.";
-  const description = truncate(`${intro} ${countLine}`, 155);
+  // Paginated pages share the intro, so name the page to keep descriptions unique.
+  const description = truncate(`${current > 1 ? `Page ${current}. ` : ""}${intro} ${countLine}`, 155);
   const crumbs = [{ name: "Home", path: "/" }, { name: h1, path }];
-  const pageTitle = current > 1 ? `${title} — Page ${current}` : title;
+  const pageTitle = listingSeoTitle(title, current);
   const pageH1 = current > 1 ? `${h1} — page ${current}` : h1;
 
   const listSchema = {
@@ -895,4 +971,8 @@ module.exports = {
   sitemapIndex,
   sitemapFile,
   isFresh,
+  TITLE_MAX,
+  jobSeoTitle,
+  listingSeoTitle,
+  jobSeoDescription,
 };

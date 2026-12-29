@@ -466,3 +466,83 @@ test("routes: 200 job page, 301 to canonical slug, 410 for removed or stale jobs
     }
   );
 });
+
+// ─── SEO Check fixes: title length and unique descriptions ───
+const pageTitle = (html) => html.match(/<title>([^<]*)<\/title>/)[1].replace(/&amp;/g, "&").replace(/&#39;/g, "'");
+const pageDescription = (html) => html.match(/<meta name="description" content="([^"]*)"/)[1].replace(/&amp;/g, "&").replace(/&#39;/g, "'");
+
+test("job titles stay within 60 characters and keep the job title and company", () => {
+  const long = job({
+    title: "Certified Patient Care Assistant Progressive Care Unit",
+    company: "Banner Health",
+    location: "Banner Thunderbird Med Ctr (5555 W Thunderbird Rd)",
+  });
+  const t = pageTitle(seo.renderJobPage(long));
+  assert.ok(t.length <= 60, t);
+  assert.ok(t.startsWith("Certified Patient Care Assistant"), t);
+  assert.ok(t.includes("Banner Health"), t);
+
+  const medium = job({ title: "RN - Vascular ICU, 8 CST", company: "Carilion Clinic", location: "Roanoke, Virginia" });
+  assert.equal(pageTitle(seo.renderJobPage(medium)), "RN - Vascular ICU, 8 CST at Carilion Clinic | Goojob");
+
+  const fits = job({ title: "Head Barista", company: "Marriott", location: "Doha, Qatar" });
+  assert.equal(pageTitle(seo.renderJobPage(fits)), "Head Barista at Marriott — Doha, Qatar | Goojob");
+});
+
+test("very short job titles are lengthened to at least 30 characters", () => {
+  const t = pageTitle(seo.renderJobPage(job({ title: "Hostess", company: "Accor", location: "Sofitel Al Khobar The Corniche Al Khobar Saudi Ara" })));
+  assert.ok(t.length >= 30 && t.length <= 60, t);
+  assert.ok(t.startsWith("Hostess at Accor"), t);
+  const cook = pageTitle(seo.renderJobPage(job({ title: "Cook", company: "", location: "" })));
+  assert.ok(cook.length >= 30 && cook.length <= 60, cook);
+});
+
+test("jobs whose descriptions start with the same company blurb get different meta descriptions", () => {
+  const blurb = "p Toast creates technology to help restaurants and local businesses succeed in a digital world, helping business owners operate, increase sales, engage guests.";
+  const a = pageDescription(seo.renderJobPage(job({ title: "Supplier Quality Engineer", company: "Toast", location: "Taipei City, Taiwan", description: blurb })));
+  const b = pageDescription(seo.renderJobPage(job({ id: "4a2b8c1a-1111-4a2b-9c3d-123456789abc", title: "Senior Mechanical Engineer", company: "Toast", location: "Taipei City, Taiwan", description: blurb })));
+  assert.notEqual(a, b);
+  assert.ok(a.startsWith("Supplier Quality Engineer at Toast in Taipei City, Taiwan."), a);
+  assert.ok(b.startsWith("Senior Mechanical Engineer at Toast in Taipei City, Taiwan."), b);
+  assert.ok(a.length <= 156 && b.length <= 156);
+});
+
+test("listing titles stay within 60 characters and paginated pages have unique titles and descriptions", () => {
+  const many = Array.from({ length: 120 }, (_, i) => job({
+    id: `3f2b8c1a-1111-4a2b-9c3d-${String(i).padStart(12, "0")}`,
+    title: `Engineer ${i}`,
+  }));
+  const render = (title, page) => seo.renderListingPage({ path: "/jobs/engineering", h1: "Engineering jobs", title, intro: "Software roles.", jobs: many, total: many.length, page });
+  const base = "Engineering Jobs — Apply Direct on the Company Site | Goojob";
+  const titles = [1, 2, 3].map((page) => pageTitle(render(base, page)));
+  const descriptions = [1, 2, 3].map((page) => pageDescription(render(base, page)));
+  for (const t of titles) assert.ok(t.length <= 60, t);
+  assert.equal(new Set(titles).size, 3);
+  assert.equal(new Set(descriptions).size, 3);
+  assert.ok(titles[1].endsWith("Page 2"), titles[1]);
+  assert.ok(descriptions[1].startsWith("Page 2. "), descriptions[1]);
+  assert.equal(titles[0], base);
+
+  for (const t of [
+    "Jobs in United Arab Emirates — Apply Direct on the Company Site | Goojob",
+    "Jobs in United States — Apply Direct on the Company Site | Goojob",
+  ]) {
+    const out = seo.listingSeoTitle(t, 1);
+    assert.ok(out.length <= 60 && out.length >= 30, out);
+    assert.ok(out.startsWith(t.split(" — ")[0]), out);
+  }
+  const remote2 = seo.listingSeoTitle("Remote Jobs — Work From Anywhere, Apply Direct | Goojob", 2);
+  assert.ok(remote2.length >= 30 && remote2.length <= 60 && remote2.endsWith("Page 2"), remote2);
+  const longCompany = seo.listingSeoTitle("A Very Long Company Name International Holdings Jobs — 12345 Open Roles | Goojob", 12);
+  assert.ok(longCompany.length <= 60 && longCompany.endsWith("Page 12"), longCompany);
+});
+
+test("job pages keep JobPosting data, canonical, verification tag and GTM", () => {
+  const banner = job({ title: "Certified Patient Care Assistant Progressive Care Unit", company: "Banner Health" });
+  const html = seo.renderJobPage(banner);
+  assert.ok(ldBlocks(html).some((block) => block["@type"] === "JobPosting"));
+  assert.ok(html.includes(`rel="canonical" href="https://www.goojob.io${seo.jobPath(banner)}"`));
+  assert.ok(html.includes('name="google-site-verification"'));
+  assert.ok(html.includes("GTM-TJZLWC74"));
+  assert.ok(html.includes("https://boards.greenhouse.io/stripe/jobs/123"));
+});

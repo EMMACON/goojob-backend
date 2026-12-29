@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
-const { getJobById, getSeoIndex } = require("../services/db");
+const { getJobById, getSeoIndex, getRecentJobs } = require("../services/db");
+const home = require("../services/home");
 const seo = require("../services/seo");
 
 // Public HTML pages served under www.goojob.io through Vercel rewrites:
@@ -139,6 +140,37 @@ function sendListing(res, result) {
   if (result.redirect) return res.redirect(301, result.redirect);
   return listingOr404(res, result);
 }
+
+
+// ─── Homepage ─────────────────────────────────────────────────
+// www.goojob.io/ is rewritten here so the latest-jobs cards are current
+// instead of the copy frozen into the frontend build. /home-shell on
+// Vercel is the built homepage this route starts from.
+const HOME_CACHE = "public, max-age=0, s-maxage=300, stale-while-revalidate=600";
+
+router.get("/home", async (req, res) => {
+  let shell;
+  try {
+    shell = await home.fetchShell();
+  } catch (err) {
+    console.error("[seo] home shell:", err.message);
+    // Let Vercel serve its own static homepage instead of an error.
+    return res.redirect(302, `${seo.SITE_ORIGIN}/home-shell`);
+  }
+  let jobs = null;
+  try {
+    jobs = (await getRecentJobs(40)).jobs || [];
+  } catch (err) {
+    console.error("[seo] home recent jobs:", err.message);
+  }
+  try {
+    // Without fresh jobs, drop the build-time cards so no stale job link is served.
+    sendHtml(res, 200, home.renderHome(shell, jobs || []), HOME_CACHE);
+  } catch (err) {
+    console.error("[seo] home render:", err.message);
+    sendHtml(res, 200, shell, HOME_CACHE);
+  }
+});
 
 // ─── Landing pages ────────────────────────────────────────────
 router.get("/remote-jobs/page/:page", async (req, res) => {
