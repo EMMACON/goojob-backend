@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 
 // ─────────────────────────────────────────────────────────────
@@ -70,7 +71,7 @@ async function loadRemotive() {
       location: j.candidate_required_location || "Remote",
       remote: true,
       type: j.job_type || "",
-      description: (j.description || "").replace(/<[^>]+>/g, " ").slice(0, 400),
+      description: cleanDescription(j.description || "", 400),
       apply_url: j.url,            // Remotive landing; resolver may upgrade
       tags: j.tags || [],
       source: "remotive",
@@ -102,7 +103,7 @@ async function loadRemoteOK() {
         location: j.location || "Remote",
         remote: true,
         type: "",
-        description: (j.description || "").replace(/<[^>]+>/g, " ").slice(0, 400),
+        description: cleanDescription(j.description || "", 400),
         apply_url: j.apply_url || j.url,   // often direct to company
         tags: j.tags || [],
         source: "remoteok",
@@ -132,7 +133,7 @@ async function loadArbeitnow() {
       location: j.location || (j.remote ? "Remote" : ""),
       remote: !!j.remote,
       type: (j.job_types || []).join(", "),
-      description: (j.description || "").replace(/<[^>]+>/g, " ").slice(0, 400),
+      description: cleanDescription(j.description || "", 400),
       apply_url: j.url,            // Arbeitnow link; resolver may upgrade
       tags: j.tags || [],
       source: "arbeitnow",

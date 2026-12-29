@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 const { upsertJobs } = require("../services/db");
 
@@ -122,7 +123,7 @@ async function runManualSheetCrawler({ onProgress } = {}) {
         location: iLocation !== -1 ? (row[iLocation] || "").trim() : "",
         remote: iRemote !== -1 ? truthy(row[iRemote]) : /remote/i.test(title),
         type: iType !== -1 ? (row[iType] || "").trim() : "",
-        description: iDesc !== -1 ? (row[iDesc] || "").trim().slice(0, 600) : "",
+        description: iDesc !== -1 ? cleanDescription(row[iDesc] || "", 600) : "",
         apply_url: applyUrl,
         source: "manual",
         posted_at: postedAt,

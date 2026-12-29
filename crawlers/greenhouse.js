@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const cheerio = require("cheerio");
 const { getOk } = require("../services/http-client");
 const { loadBoards } = require("../services/boards");
@@ -103,7 +104,7 @@ async function crawlGreenhouseBoard(slug) {
       location: loc,
       remote,
       type: "",
-      description: (j.content || "").replace(/<[^>]+>/g, " ").replace(/&[a-z]+;/g, " ").slice(0, 600),
+      description: cleanDescription(j.content || "", 600),
       apply_url: j.absolute_url,
       source: "greenhouse",
       posted_at: j.updated_at || j.first_published || null,

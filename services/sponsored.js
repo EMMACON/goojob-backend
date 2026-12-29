@@ -14,6 +14,7 @@
 const axios = require("axios");
 const cheerio = require("cheerio");
 const { tokens, sameWord } = require("./search");
+const { cleanDescription } = require("./normalize");
 
 const REFRESH_MS = Math.max(5, Number(process.env.SPONSORED_REFRESH_MINUTES) || 30) * 60 * 1000;
 const MAX_FEED_JOBS = 20000;
@@ -70,7 +71,7 @@ function normalizeJob(get, network, index) {
     location,
     remote: /\bremote\b/i.test(`${title} ${location}`),
     type: pick(get, ["jobtype", "job_type", "type", "employment_type"]),
-    description: clean(cheerio.load(pick(get, ["description", "snippet", "summary"], 2000)).text(), 300),
+    description: cleanDescription(cheerio.load(pick(get, ["description", "snippet", "summary"], 2000)).text(), 300),
     posted_at: pick(get, ["date", "posted_at", "date_posted", "pubdate", "created"]),
     url,
     network,

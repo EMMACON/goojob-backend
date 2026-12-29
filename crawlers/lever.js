@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 const { getOk } = require("../services/http-client");
 const { upsertJobs } = require("../services/db");
@@ -87,7 +88,7 @@ async function crawlLeverCompany(slug) {
       location: extractLocation(job),
       remote: isRemote(job),
       type: normalizeCommitment(job.categories?.commitment),
-      description: job.descriptionPlain?.slice(0, 500) || "",
+      description: cleanDescription(job.descriptionPlain || "", 500),
       // hostedUrl is Lever's own page — direct, clean, no job board
       apply_url: job.hostedUrl || `https://jobs.lever.co/${slug}`,
       company_logo: null,

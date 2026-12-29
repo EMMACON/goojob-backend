@@ -8,6 +8,7 @@
 // ─────────────────────────────────────────────────────────────
 const { employmentTypeFor, baseSalaryFor, postalAddress, jobLocationFor, applicantRequirements } = require("./job-posting");
 const { lookupPlace, fold, citiesInCountry } = require("./places");
+const { toPlainDescription } = require("./normalize");
 const { MAX_JOB_AGE_DAYS, rankJobs, parseSearchQuery, isFresh } = require("./search");
 
 const SITE_ORIGIN = (process.env.SITE_ORIGIN || "https://www.goojob.io").replace(/\/+$/, "");
@@ -241,12 +242,18 @@ function listingSeoTitle(title, page = 1) {
   return result;
 }
 
+function plainDescription(text) {
+  // Render stored jobs cleanly even when the caller did not normalize them.
+  // Truncation happens afterwards, so it cannot turn a cut word into a tag.
+  return toPlainDescription(text, false);
+}
+
 function jobSeoDescription(job, where) {
   const role = oneLine(job.title);
   const company = oneLine(job.company);
   const loc = oneLine(where).replace(/\s*·\s*/g, ", ");
   const lead = `${role}${company ? ` at ${company}` : ""}${loc ? ` in ${loc}` : ""}.`;
-  const body = plainText(job.description);
+  const body = plainDescription(job.description);
   if (!body) return truncate(`${lead} Apply directly on ${company ? `${company}'s` : "the company's"} own posting.`, 155);
   if (body.toLowerCase().startsWith(lead.toLowerCase().slice(0, -1))) return truncate(body, 155);
   return truncate(`${lead} ${body}`, 155);
@@ -288,7 +295,7 @@ function validThrough(job) {
 }
 
 function jobPostingSchema(job) {
-  const description = plainText(job.description) ||
+  const description = plainDescription(job.description) ||
     `${job.title} at ${job.company}. Apply on the company's own posting.`;
   const schema = {
     "@context": "https://schema.org/",
@@ -594,7 +601,7 @@ function renderJobPage(job, { related = [], similar = [], now = Date.now() } = {
     ...(place ? [{ path: placePath(place), name: `Jobs in ${PLACES[place].name}` }] : []),
   ];
 
-  const desc = plainText(job.description);
+  const desc = plainDescription(job.description);
   const relatedHtml = related.length
     ? `<section class="seo-section"><h2>More jobs at ${esc(job.company)}</h2><div class="latest-list">${related
         .map(jobCardHtml)

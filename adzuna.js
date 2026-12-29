@@ -1,3 +1,4 @@
+const { cleanDescription } = require("./services/normalize");
 const axios = require("axios");
 
 // ─────────────────────────────────────────────────────────────
@@ -68,7 +69,7 @@ async function searchAdzuna({ query = "", remote, page = 1, limit = 20, country 
         location: loc,
         remote: isRemote,
         type: j.contract_time || "",
-        description: (j.description || "").slice(0, 400),
+        description: cleanDescription(j.description || "", 400),
         apply_url: j.redirect_url, // Adzuna's redirect → often lands on company site
         source: "adzuna",
         posted_at: j.created || new Date().toISOString(),

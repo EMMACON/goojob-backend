@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 const { upsertJobs } = require("../services/db");
 
@@ -50,7 +51,7 @@ async function crawlRecruiteeCompany(slug) {
         location: loc,
         remote,
         type: o.employment_type_code || o.kind || "",
-        description: (o.description || "").replace(/<[^>]+>/g, " ").slice(0, 500),
+        description: cleanDescription(o.description || "", 500),
         apply_url: o.careers_url || o.careers_apply_url,  // DIRECT to company page
         source: "recruitee",
         posted_at: o.published_at || o.created_at || new Date().toISOString(),
