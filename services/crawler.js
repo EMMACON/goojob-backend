@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 const cheerio = require("cheerio");
 const { upsertJobs } = require("./db");
@@ -95,7 +96,7 @@ async function parseLeverAPI(target) {
     location: job.categories?.location || job.workplaceType || "Unknown",
     remote: isRemote(job.categories?.location || ""),
     type: normalizeCommitment(job.categories?.commitment),
-    description: job.descriptionPlain?.slice(0, 500) || "",
+    description: cleanDescription(job.descriptionPlain || "", 500),
     apply_url: job.hostedUrl,             // ← direct Lever-hosted page (no job board)
     company_logo: null,
     logo_color: target.logo_color,

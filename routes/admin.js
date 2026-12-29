@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const express = require("express");
 const router = express.Router();
 const { upsertJobs, getRecentJobs } = require("../services/db");
@@ -51,7 +52,7 @@ function normalizeJob(j) {
     location: (j.location || "").trim(),
     remote: j.remote === true || /^(true|yes|remote|1)$/i.test(String(j.remote || "").trim()),
     type: (j.type || "").trim(),
-    description: (j.description || "").trim().slice(0, 600),
+    description: cleanDescription(j.description || "", 600),
     apply_url,
     source: "manual",
     posted_at: new Date().toISOString(),  // always fresh

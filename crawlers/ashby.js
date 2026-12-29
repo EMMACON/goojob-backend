@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 const { upsertJobs } = require("../services/db");
 
@@ -71,7 +72,7 @@ async function crawlAshbyCompany(slug) {
       location: extractAshbyLocation(job),
       remote: isAshbyRemote(job),
       type: normalizeType(job.employmentType),
-      description: job.descriptionSafe?.slice(0, 500) || "",
+      description: cleanDescription(job.descriptionSafe || "", 500),
       // Direct link to their Ashby-hosted job page
       apply_url: `https://jobs.ashbyhq.com/${slug}/${job.id}`,
       company_logo: data.organization?.logoUrl || null,

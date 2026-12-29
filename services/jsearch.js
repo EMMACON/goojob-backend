@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 
 const JSEARCH_HOST = "jsearch.p.rapidapi.com";
@@ -40,7 +41,7 @@ function normalizeJSearchResults(rawJobs) {
     location: buildLocation(job),
     remote: job.job_is_remote || false,
     type: normalizeJobType(job.job_employment_type),
-    description: job.job_description?.slice(0, 500) || "",
+    description: cleanDescription(job.job_description || "", 500),
     apply_url: pickBestURL(job),           // ← direct company link, no middleman
     company_logo: job.employer_logo || null,
     posted_at: job.job_posted_at_datetime_utc || new Date().toISOString(),

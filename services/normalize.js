@@ -1,4 +1,5 @@
 const { COUNTRY_BY_CODE, US_STATES, CA_PROVINCES } = require("./places");
+const { removeDescriptionRemnants } = require("./description-remnants");
 
 const REMOTE_ONLY = /^(remote|remotely|wfh|work from home|working from home|anywhere|worldwide|distributed|home[ -]?based|fully remote)$/i;
 
@@ -21,18 +22,54 @@ function decodeEntities(value) {
   });
 }
 
+// Match real HTML elements after decoding entities, leaving comparisons such
+// as "experience < 2 years and salary > 100" alone.
+const HTML_TAG = /<\/?(?:a|abbr|article|aside|b|blockquote|body|br|caption|center|cite|code|col|colgroup|dd|del|details|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|head|header|hr|html|i|iframe|img|input|ins|label|li|main|mark|meta|nav|ol|p|pre|q|s|section|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)\b(?:\s[^<>]*|\s*\/?)?\s*>|<!--[\s\S]*?-->/gi;
+
+function stripMarkup(s, initial = false) {
+  s = s.replace(/<script\b[\s\S]*?<\/script\s*>/gi, " ");
+  s = s.replace(/<style\b[\s\S]*?<\/style\s*>/gi, " ");
+  return initial ? s.replace(/<[^>]+>/g, " ") : s.replace(HTML_TAG, " ");
+}
+
+const EXTRA_ENTITIES = {
+  rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", ndash: "–", mdash: "—",
+  bull: "•", middot: "·", hellip: "…", copy: "©", reg: "®", trade: "™",
+  eacute: "é", egrave: "è", aacute: "á", agrave: "à", ccedil: "ç",
+  oacute: "ó", uacute: "ú", iacute: "í", ntilde: "ñ", rarr: "→",
+  times: "×", deg: "°", euro: "€", pound: "£", zwj: "", zwnj: "",
+};
+
+function decodeLayer(s) {
+  if (!s.includes("&")) return s;
+  return s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, body) => {
+    const key = body.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(EXTRA_ENTITIES, key)) return EXTRA_ENTITIES[key];
+    return decodeEntities(match);
+  });
+}
+
+// Convert plain, HTML, escaped HTML, or legacy text with leftover tag names
+// into one plain-text description. Clean before truncating.
+function toPlainDescription(raw, initial = true) {
+  let s = String(raw || "");
+  if (!s) return "";
+  s = stripMarkup(s, initial);
+  for (let pass = 0; pass < 5; pass++) {
+    const decoded = decodeLayer(s);
+    if (decoded === s) break;
+    s = stripMarkup(decoded, false);
+  }
+  s = s.replace(/\u00a0/g, " ");
+  s = removeDescriptionRemnants(s.replace(/\s+/g, " ").trim());
+  return s;
+}
+
 // Collapse HTML, nbsp runs, and sentences that were glued together when
 // tags were stripped ("operations.By").
 function cleanDescription(raw, maxLen = 600) {
-  let s = String(raw || "");
+  let s = toPlainDescription(raw);
   if (!s) return "";
-  s = s.replace(/<script[\s\S]*?<\/script>/gi, " ");
-  s = s.replace(/<style[\s\S]*?<\/style>/gi, " ");
-  s = s.replace(/<\s*br\s*\/?\s*>/gi, " ");
-  s = s.replace(/<\/(p|div|li|h[1-6]|tr|ul|ol|section|article|td|th)>/gi, " ");
-  s = s.replace(/<[^>]+>/g, " ");
-  s = decodeEntities(s);
-  s = s.replace(/\u00a0/g, " ");
   // Space only after a real sentence boundary, not "U.S."
   s = s.replace(/([a-z])([.!?])([A-Z])/g, "$1$2 $3");
   s = s.replace(/\s+/g, " ").trim();
@@ -144,6 +181,7 @@ function normalizeJob(job) {
 
 module.exports = {
   cleanDescription,
+  toPlainDescription,
   normalizeEmploymentType,
   normalizeLocation,
   normalizeJob,

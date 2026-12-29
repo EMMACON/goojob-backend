@@ -1,3 +1,4 @@
+const { cleanDescription } = require("../services/normalize");
 const axios = require("axios");
 const { robotsFor } = require("../services/robots");
 const { upsertJobs } = require("../services/db");
@@ -70,8 +71,7 @@ async function crawlSmartRecruitersCompany(slug) {
         location: loc,
         remote,
         type: p.typeOfEmployment?.label || "",
-        description: (p.jobAd?.sections?.jobDescription?.text || "")
-          .replace(/<[^>]+>/g, " ").slice(0, 500),
+        description: cleanDescription(p.jobAd?.sections?.jobDescription?.text || "", 500),
         apply_url: applyUrl,
         source: "smartrecruiters",
         posted_at: p.releasedDate || p.createdOn || new Date().toISOString(),
