@@ -26,12 +26,35 @@ const headers = {
   "Content-Type": "application/json",
 };
 
+// Crawlers write in many small batches. Let these caches expire on their own
+// instead of clearing them on every write, which sent repeated reads to Supabase.
 const searchCache = new Map();
-const SEARCH_CACHE_TTL = 60 * 1000;
+const SEARCH_CACHE_TTL = 10 * 60 * 1000;
 const countCache = { at: 0, value: null };
 const COUNT_CACHE_TTL = 5 * 60 * 1000;
 const recentCache = { at: 0, value: null };
-const RECENT_CACHE_TTL = 60 * 1000;
+const RECENT_CACHE_TTL = 10 * 60 * 1000;
+const pendingReads = new Map();
+let listGeneration = 0;
+
+function sharedRead(key, load) {
+  if (pendingReads.has(key)) return pendingReads.get(key);
+  const pending = Promise.resolve()
+    .then(load)
+    .finally(() => {
+      if (pendingReads.get(key) === pending) pendingReads.delete(key);
+    });
+  pendingReads.set(key, pending);
+  return pending;
+}
+
+function clearListCaches() {
+  listGeneration += 1;
+  searchCache.clear();
+  recentCache.value = null;
+  countCache.value = null;
+  pendingReads.clear();
+}
 
 function cacheGet(map, key, ttl) {
   const hit = map.get(key);
@@ -106,14 +129,19 @@ async function searchJobs({ query = "", location = "", type = "", remote, page =
 
   let cached = cacheGet(searchCache, cacheKey, SEARCH_CACHE_TTL);
   if (!cached) {
-    const params = buildJobQuery(parsed);
-    const { data, truncated } = await fetchCandidateJobs(params);
-    const fresh = data.filter((job) => isFresh(job));
-    const ranked = rankJobs(fresh, parsed);
-    cached = { jobs: ranked.jobs, parsed: ranked.parsed, truncated };
-    cacheSet(searchCache, cacheKey, cached);
+    const generation = listGeneration;
+    cached = await sharedRead(`search:${cacheKey}`, async () => {
+      const params = buildJobQuery(parsed);
+      const { data, truncated } = await fetchCandidateJobs(params);
+      const fresh = data.filter((job) => isFresh(job));
+      const ranked = rankJobs(fresh, parsed);
+      const value = { jobs: ranked.jobs, parsed: ranked.parsed, truncated };
+      if (generation === listGeneration) cacheSet(searchCache, cacheKey, value);
+      return value;
+    });
   }
 
+  cached = { ...cached, jobs: cached.jobs.filter((job) => isFresh(job)) };
   const pageResult = paginate(cached.jobs, page, limit);
   return {
     ...pageResult,
@@ -140,7 +168,7 @@ function toRow(job) {
   return row;
 }
 
-async function upsertJobs(jobs) {
+async function upsertJobs(jobs, { immediate = false } = {}) {
   if (!jobs || jobs.length === 0) return [];
   jobs = jobs
     .map((job) => normalizeJob(job))
@@ -148,17 +176,34 @@ async function upsertJobs(jobs) {
     .filter((job) => isUserFacingUrl(job.apply_url) && job.external_id && job.title);
   if (jobs.length === 0) return [];
   const res = await axios.post(
-    `${REST}/jobs?on_conflict=external_id`,
+    `${REST}/jobs?on_conflict=external_id${immediate ? "&select=id,title,company,location,remote,type,apply_url,posted_at" : ""}`,
     jobs,
     {
-      headers: { ...headers, Prefer: "resolution=merge-duplicates,return=minimal" },
+      headers: {
+        ...headers,
+        Prefer: immediate ? "resolution=merge-duplicates,return=representation" : "resolution=merge-duplicates,return=minimal",
+      },
       timeout: 15000,
     }
   );
-  searchCache.clear();
-  recentCache.value = null;
-  countCache.value = null;
+  if (immediate) {
+    clearListCaches();
+    jobByIdCache.clear();
+    const added = (Array.isArray(res.data) ? res.data : [])
+      .filter((job) => job.id && job.title && isUserFacingUrl(job.apply_url) && isFresh(job))
+      .map((job) => normalizeJob(job));
+    updateSeoIndex((rows) => {
+      const ids = new Set(added.map((job) => String(job.id).toLowerCase()));
+      return [...added, ...rows.filter((job) => !ids.has(String(job.id).toLowerCase()))]
+        .sort((a, b) => new Date(b.posted_at || 0) - new Date(a.posted_at || 0));
+    });
+  }
   return res.data;
+}
+
+function updateSeoIndex(change) {
+  if (seoIndexCache.value) seoIndexCache.value = change(seoIndexCache.value);
+  if (seoIndexCache.pending) seoIndexCache.changes.push(change);
 }
 
 const jobByIdCache = new Map();
@@ -214,8 +259,23 @@ async function deleteJobsByIds(ids) {
     removed += chunk.length;
   }
   if (removed) {
-    recentCache.value = null;
-    seoIndexCache.value = null;
+    const ids = new Set(unique.map((id) => id.toLowerCase()));
+    const keep = (job) => !ids.has(String(job.id || "").toLowerCase());
+    // Remove only the deleted jobs; reloading every job just for these wastes
+    // database egress.
+    updateSeoIndex((rows) => rows.filter(keep));
+    if (recentCache.value) {
+      const jobs = recentCache.value.jobs.filter(keep);
+      recentCache.value = { ...recentCache.value, jobs, total: jobs.length };
+    }
+    for (const hit of searchCache.values()) {
+      hit.value = { ...hit.value, jobs: hit.value.jobs.filter(keep) };
+    }
+    for (const id of ids) jobByIdCache.delete(id);
+    // Any list read already in flight may still contain the deleted jobs.
+    listGeneration += 1;
+    pendingReads.clear();
+    countCache.value = null;
   }
   return removed;
 }
@@ -270,24 +330,34 @@ async function getJobCount() {
 
 async function getRecentJobs(limit = 40) {
   const safeLimit = Math.max(1, Math.min(Number(limit) || 40, 100));
-  if (!recentCache.value || Date.now() - recentCache.at > RECENT_CACHE_TTL) {
-    const res = await axios.get(
-      `${REST}/jobs?order=posted_at.desc&limit=1000&select=id,external_id,title,company,location,remote,type,description,apply_url,company_logo,logo_color,featured,source,posted_at,created_at`,
-      { headers, timeout: 12000 }
-    );
-    const fresh = (res.data || []).filter((job) => isFresh(job));
-    recentCache.value = prepareRecentJobs(fresh, { limit: 100, perCompany: 3 });
-    recentCache.at = Date.now();
+  let value = recentCache.value;
+  if (!value || Date.now() - recentCache.at > RECENT_CACHE_TTL) {
+    const generation = listGeneration;
+    value = await sharedRead("recent", async () => {
+      const res = await axios.get(
+        `${REST}/jobs?order=posted_at.desc&limit=1000&select=id,external_id,title,company,location,remote,type,description,apply_url,company_logo,logo_color,featured,source,posted_at,created_at`,
+        { headers, timeout: 12000 }
+      );
+      const fresh = (res.data || []).filter((job) => isFresh(job));
+      const prepared = prepareRecentJobs(fresh, { limit: 100, perCompany: 3 });
+      if (generation === listGeneration) {
+        recentCache.value = prepared;
+        recentCache.at = Date.now();
+      }
+      return prepared;
+    });
   }
-  const all = recentCache.value.jobs;
+  const all = value.jobs.filter((job) => isFresh(job));
   return { jobs: all.slice(0, safeLimit), total: all.length };
 }
 
 // ─── SEO index: every fresh job, light columns only ──────────
 // Feeds the sitemaps, landing pages and company pages from memory so
 // crawlers hitting thousands of pages don't hit Supabase each time.
-const seoIndexCache = { at: 0, value: null, pending: null };
-const SEO_INDEX_TTL = 30 * 60 * 1000;
+const seoIndexCache = { at: 0, value: null, pending: null, changes: [] };
+// The full index covers almost 60,000 jobs. Crawlers normally run every six
+// hours, so keep this index for six hours instead of reloading it constantly.
+const SEO_INDEX_TTL = 6 * 60 * 60 * 1000;
 const SEO_INDEX_MAX = 60000;
 
 async function loadSeoIndex() {
@@ -317,13 +387,40 @@ function lookupIndexedJob(id) {
   return rows.find((job) => String(job.id).toLowerCase() === key) || null;
 }
 
+// Longer caching should not keep expired jobs on landing pages. Prune only
+// when the oldest cached job expires, without reading anything from Supabase.
+let checkedSeoRows = null;
+let nextSeoExpiry = -Infinity;
+
+function pruneExpiredSeoIndex() {
+  let rows = seoIndexCache.value;
+  if (!rows) return;
+  const now = Date.now();
+  if (rows === checkedSeoRows && now <= nextSeoExpiry) return;
+  if (rows.some((job) => !isFresh(job, now))) {
+    rows = rows.filter((job) => isFresh(job, now));
+    seoIndexCache.value = rows;
+  }
+  let oldest = Infinity;
+  for (const job of rows) {
+    const posted = new Date(job.posted_at).getTime();
+    if (posted < oldest) oldest = posted;
+  }
+  checkedSeoRows = rows;
+  nextSeoExpiry = oldest === Infinity
+    ? Infinity
+    : oldest + MAX_JOB_AGE_DAYS * 24 * 60 * 60 * 1000;
+}
+
 async function getSeoIndex() {
+  pruneExpiredSeoIndex();
   if (seoIndexCache.value && Date.now() - seoIndexCache.at < SEO_INDEX_TTL) {
     return seoIndexCache.value;
   }
   if (!seoIndexCache.pending) {
     seoIndexCache.pending = loadSeoIndex()
       .then((rows) => {
+        for (const change of seoIndexCache.changes) rows = change(rows);
         try {
           require("./seo").warm(rows);
         } catch (err) {
@@ -331,10 +428,12 @@ async function getSeoIndex() {
         }
         seoIndexCache.value = rows;
         seoIndexCache.at = Date.now();
+        seoIndexCache.changes = [];
         return rows;
       })
       .catch((err) => {
         console.error("[seo] index refresh failed:", err.message);
+        seoIndexCache.changes = [];
         if (seoIndexCache.value) return seoIndexCache.value;
         throw err;
       })
@@ -345,6 +444,23 @@ async function getSeoIndex() {
   // Serve the stale copy while a refresh runs, if there is one.
   if (seoIndexCache.value) return seoIndexCache.value;
   return seoIndexCache.pending;
+}
+
+async function findJobIdByExternalId(externalId) {
+  const params = new URLSearchParams({ select: "id", external_id: `eq.${externalId}` });
+  const res = await axios.get(`${REST}/jobs?${params}`, { headers, timeout: 8000 });
+  return res.data?.[0]?.id || null;
+}
+
+function invalidateManualDeletion(id) {
+  clearListCaches();
+  jobByIdCache.clear();
+  if (id) {
+    const remove = (rows) => rows.filter((job) => String(job.id).toLowerCase() !== String(id).toLowerCase());
+    updateSeoIndex(remove);
+  } else {
+    seoIndexCache.at = 0;
+  }
 }
 
 async function listJobsByPrefix(prefix) {
@@ -422,4 +538,6 @@ module.exports = {
   deleteExternalIds,
   deletePostedBefore,
   toRow,
+  findJobIdByExternalId,
+  invalidateManualDeletion,
 };

@@ -88,8 +88,7 @@ cron.schedule("0 2 * * *", () => {
 });
 
 // Keep the SEO index loaded so landing pages and sitemaps never wait on
-// a cold Supabase read. Five seconds after boot, then every 20 minutes,
-// which is inside the 30 minute index TTL.
+// a cold Supabase read. The check reloads the index only after it expires.
 function warmSeoIndex() {
   getSeoIndex().catch((err) => console.error("[seo] warm-up failed:", err.message));
 }
