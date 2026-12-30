@@ -1,7 +1,7 @@
 const { cleanDescription } = require("../services/normalize");
 const express = require("express");
 const router = express.Router();
-const { upsertJobs, getRecentJobs } = require("../services/db");
+const { upsertJobs, getRecentJobs, findJobIdByExternalId, invalidateManualDeletion } = require("../services/db");
 const axios = require("axios");
 const { keysMatch } = require("../services/admin-key");
 const { sponsoredStatus } = require("../services/sponsored");
@@ -77,7 +77,7 @@ router.post("/jobs", requireAdmin, async (req, res) => {
       });
     }
 
-    await upsertJobs(jobs);
+    await upsertJobs(jobs, { immediate: true });
     res.json({ ok: true, added: jobs.length, rejected });
   } catch (err) {
     console.error("[admin/jobs POST]", err.message);
@@ -109,10 +109,17 @@ router.get("/jobs", requireAdmin, async (req, res) => {
 router.delete("/jobs/:externalId", requireAdmin, async (req, res) => {
   try {
     const id = encodeURIComponent(req.params.externalId);
+    let jobId = null;
+    try {
+      jobId = await findJobIdByExternalId(req.params.externalId);
+    } catch (err) {
+      console.error("[admin/jobs DELETE] cache lookup failed:", err.message);
+    }
     await axios.delete(`${REST}/jobs?external_id=eq.${id}`, {
       headers: { ...sbHeaders, Prefer: "return=minimal" },
       timeout: 9000,
     });
+    invalidateManualDeletion(jobId);
     res.json({ ok: true });
   } catch (err) {
     console.error("[admin/jobs DELETE]", err.message);
