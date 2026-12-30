@@ -387,7 +387,33 @@ function lookupIndexedJob(id) {
   return rows.find((job) => String(job.id).toLowerCase() === key) || null;
 }
 
+// Longer caching should not keep expired jobs on landing pages. Prune only
+// when the oldest cached job expires, without reading anything from Supabase.
+let checkedSeoRows = null;
+let nextSeoExpiry = -Infinity;
+
+function pruneExpiredSeoIndex() {
+  let rows = seoIndexCache.value;
+  if (!rows) return;
+  const now = Date.now();
+  if (rows === checkedSeoRows && now <= nextSeoExpiry) return;
+  if (rows.some((job) => !isFresh(job, now))) {
+    rows = rows.filter((job) => isFresh(job, now));
+    seoIndexCache.value = rows;
+  }
+  let oldest = Infinity;
+  for (const job of rows) {
+    const posted = new Date(job.posted_at).getTime();
+    if (posted < oldest) oldest = posted;
+  }
+  checkedSeoRows = rows;
+  nextSeoExpiry = oldest === Infinity
+    ? Infinity
+    : oldest + MAX_JOB_AGE_DAYS * 24 * 60 * 60 * 1000;
+}
+
 async function getSeoIndex() {
+  pruneExpiredSeoIndex();
   if (seoIndexCache.value && Date.now() - seoIndexCache.at < SEO_INDEX_TTL) {
     return seoIndexCache.value;
   }

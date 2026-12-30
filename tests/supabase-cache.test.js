@@ -100,3 +100,88 @@ test("failed shared reads can be retried", async (t) => {
 function jobId(n) {
   return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 }
+
+test("landing-page index drops expired jobs in memory", async (t) => {
+  t.mock.method(Date, "now", () => now);
+  const day = 24 * 60 * MINUTE;
+  const expiring = { ...job(3), posted_at: new Date(now - 45 * day + 2 * MINUTE).toISOString() };
+  const current = job(4);
+  const get = t.mock.method(axios, "get", async () => ({ data: [current, expiring], headers: {} }));
+
+  now += 7 * 60 * MINUTE;
+  // Load a fresh index containing an almost-expired job and a current job.
+  expiring.posted_at = new Date(now - 45 * day + 2 * MINUTE).toISOString();
+  current.posted_at = new Date(now).toISOString();
+  await db.getSeoIndex();
+  await new Promise((resolve) => setImmediate(resolve));
+  const before = await db.getSeoIndex();
+  assert.ok(before.some((r) => r.id === expiring.id));
+  const calls = get.mock.callCount();
+
+  now += 3 * MINUTE;
+  const after = await db.getSeoIndex();
+  assert.deepEqual(after.map((r) => r.id), [current.id]);
+  assert.equal(get.mock.callCount(), calls);
+});
+
+test("admin additions and deletions update cached job lists immediately", async (t) => {
+  const express = require("express");
+  const previousKey = process.env.ADMIN_KEY;
+  process.env.ADMIN_KEY = "local-test-key";
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(axios, "get", async (url) => {
+    const p = new URL(String(url), "http://localhost").searchParams;
+    return { data: rowsMatching(p), headers: { "content-range": "0-0/" + dbRows.length } };
+  });
+  let dbRows = [];
+  function rowsMatching(p) {
+    return dbRows.filter((r) => {
+      if (p.get("id")?.startsWith("eq.") && r.id !== p.get("id").slice(3)) return false;
+      if (p.get("external_id")?.startsWith("eq.") && r.external_id !== p.get("external_id").slice(3)) return false;
+      return true;
+    }).map((r) => ({ ...r }));
+  }
+  t.mock.method(axios, "post", async (url, body) => {
+    dbRows = body.map((r) => ({ ...r, id: jobId(5) }));
+    return { data: dbRows.map((r) => ({ ...r })) };
+  });
+  t.mock.method(axios, "delete", async () => {
+    dbRows = [];
+    return { data: "" };
+  });
+
+  db.invalidateManualDeletion(jobId(4));
+  await db.getRecentJobs();
+  await db.searchJobs({ query: "Toast" });
+
+  const app = express();
+  app.use(express.json());
+  app.use("/admin", require("../routes/admin"));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const url = "http://127.0.0.1:" + server.address().port + "/admin/jobs";
+  const headers = { "x-admin-key": "local-test-key", "content-type": "application/json" };
+  try {
+    const added = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jobs: [{ title: "Toast Engineer", company: "Toast", apply_url: "https://example.com/careers/5" }] }),
+    });
+    assert.equal(added.status, 200);
+    assert.deepEqual((await db.getRecentJobs()).jobs.map((r) => r.id), [jobId(5)]);
+    assert.deepEqual((await db.searchJobs({ query: "Toast" })).jobs.map((r) => r.id), [jobId(5)]);
+    assert.ok((await db.getSeoIndex()).some((r) => r.id === jobId(5)));
+    assert.ok(await db.getJobById(jobId(5)));
+
+    const deleted = await fetch(url + "/" + encodeURIComponent(dbRows[0].external_id), { method: "DELETE", headers });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual((await db.getRecentJobs()).jobs, []);
+    assert.deepEqual((await db.searchJobs({ query: "Toast" })).jobs, []);
+    assert.ok(!(await db.getSeoIndex()).some((r) => r.id === jobId(5)));
+    assert.equal(await db.getJobById(jobId(5)), null);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    if (previousKey === undefined) delete process.env.ADMIN_KEY;
+    else process.env.ADMIN_KEY = previousKey;
+  }
+});
